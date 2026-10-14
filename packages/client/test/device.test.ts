@@ -21,7 +21,6 @@ import {
   gpuHaystack,
   matchGpu,
   parseDeviceOverride,
-  pickBackend,
   unknownDevice,
   type AdapterInfo,
   type DeviceSignals,
@@ -229,21 +228,5 @@ describe('the URL override', () => {
     expect(p.gpu).toBe(1)
     expect(p.forced).toBe(true)
     expect(describeDevice(p)).toContain('forced')
-  })
-})
-
-describe('pickBackend (ADR 0128)', () => {
-  it('draws a handheld through WebGL and a desk through WebGPU', () => {
-    expect(pickBackend('', true, true)).toBe('webgl')
-    expect(pickBackend('', false, true)).toBe('webgpu')
-  })
-  it('takes WebGL where the browser has no WebGPU, even when WebGPU is asked for', () => {
-    expect(pickBackend('', false, false)).toBe('webgl')
-    expect(pickBackend('?gl=webgpu', false, false)).toBe('webgl')
-  })
-  it('lets the URL force either for one tab', () => {
-    expect(pickBackend('?gl=webgl', false, true)).toBe('webgl')
-    expect(pickBackend('?gl=webgpu', true, true)).toBe('webgpu')
-    expect(pickBackend('?gl=nonsense', true, true)).toBe('webgl')
   })
 })

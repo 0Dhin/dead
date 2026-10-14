@@ -1,11 +1,16 @@
 import * as THREE from 'three'
-import type { Node, UniformNode } from 'three/webgpu'
+import { StorageTexture } from 'three/webgpu'
+import type { ComputeNode, Node, UniformNode } from 'three/webgpu'
 import {
+  Fn,
+  If,
   Loop,
   float,
+  instanceIndex,
   int,
   ivec2,
   texture,
+  textureStore,
   uniform,
   uniformArray,
   vec2,
@@ -16,7 +21,6 @@ import type { View } from '@schizo/client'
 import { waterLevelAt, type TerrainRecipe } from '../terrain/kit'
 import { halfExtentsOf } from './press.view'
 import { asFloat, asVec4 } from './tsl.view'
-import { makePingPong } from './pingpong.view'
 
 /**
  * THE RIPPLE FIELD (ADR 0105) — the water's surface as a WAVE, not a pattern.
@@ -129,51 +133,63 @@ export const rippleAt = (field: RippleField, xz: Node<'vec2'>) => {
 }
 
 export function makeRippleField(view: View): RippleField {
+  const texA = makeTex()
+  const texB = makeTex()
+  const node = texture(texA)
   const origin = uniform(new THREE.Vector2())
   const prevOrigin = uniform(new THREE.Vector2())
   const stamps = uniformArray(Array.from({ length: MAX_STAMPS }, () => new THREE.Vector4()))
   const count = uniform(0, 'int')
 
-  /** One texel of one step of the wave equation, plus this step's sources.
-   *  Stepped by `pingpong.view.ts` — a compute on WebGPU, a full-screen pass
-   *  on WebGL (ADR 0128). */
-  const texel = (prevNode: ReturnType<typeof texture>, x: Node<'int'>, y: Node<'int'>) => {
-    const wx = origin.x.add(float(x).add(0.5).mul(TEXEL))
-    const wz = origin.y.add(float(y).add(0.5).mul(TEXEL))
-    // Where this texel was in the previous window.
-    const px = wx.sub(prevOrigin.x).div(TEXEL).sub(0.5)
-    const py = wz.sub(prevOrigin.y).div(TEXEL).sub(0.5)
-    const rpx = px.round()
-    const rpy = py.round()
-    const inside = rpx.greaterThanEqual(1).and(rpx.lessThan(N - 1)).and(rpy.greaterThanEqual(1)).and(rpy.lessThan(N - 1))
-    const at = (dx: number, dy: number) =>
-      asVec4(prevNode.load(ivec2(int(rpx.add(dx).clamp(0, N - 1)), int(rpy.add(dy).clamp(0, N - 1)))))
-    const c = at(0, 0)
-    const h = inside.select(asFloat(c.r), float(0))
-    const hPrev = inside.select(asFloat(c.g), float(0))
-    const l = inside.select(asFloat(at(-1, 0).r), float(0))
-    const r = inside.select(asFloat(at(1, 0).r), float(0))
-    const u = inside.select(asFloat(at(0, -1).r), float(0))
-    const d = inside.select(asFloat(at(0, 1).r), float(0))
-    const lap = l.add(r).add(u).add(d).sub(h.mul(4))
-    // The step, then the sources: a body pushes the surface DOWN where it
-    // stands, by a bump whose width is its own radius.
-    const next = float(2).mul(h).sub(hPrev).add(lap.mul(C2 * C2)).mul(DAMP).toVar()
-    Loop(count as unknown as number, ({ i }) => {
-      const s = asVec4(stamps.element(i)) // x, z, radius, push
-      const dist = vec2(wx.sub(s.x), wz.sub(s.y)).length().div(s.z)
-      const bump = float(1).sub(dist.mul(dist)).max(0)
-      next.subAssign(s.w.mul(bump.mul(bump)))
+  /**
+   * One direction of the ping-pong: read `prev`, write `out`. Built twice,
+   * once each way, for the reason `press.view.ts` gives — a compute captures
+   * the storage texture it writes at build time.
+   */
+  const step = (prevNode: ReturnType<typeof texture>, write: StorageTexture) =>
+    Fn(() => {
+      const idx = int(instanceIndex)
+      const x = idx.mod(N)
+      const y = idx.div(N)
+      If(idx.lessThan(N * N), () => {
+        const wx = origin.x.add(float(x).add(0.5).mul(TEXEL))
+        const wz = origin.y.add(float(y).add(0.5).mul(TEXEL))
+        // Where this texel was in the previous window.
+        const px = wx.sub(prevOrigin.x).div(TEXEL).sub(0.5)
+        const py = wz.sub(prevOrigin.y).div(TEXEL).sub(0.5)
+        const rpx = px.round()
+        const rpy = py.round()
+        const inside = rpx.greaterThanEqual(1).and(rpx.lessThan(N - 1)).and(rpy.greaterThanEqual(1)).and(rpy.lessThan(N - 1))
+        const at = (dx: number, dy: number) =>
+          asVec4(prevNode.load(ivec2(int(rpx.add(dx).clamp(0, N - 1)), int(rpy.add(dy).clamp(0, N - 1)))))
+        const c = at(0, 0)
+        const h = inside.select(asFloat(c.r), float(0))
+        const hPrev = inside.select(asFloat(c.g), float(0))
+        const l = inside.select(asFloat(at(-1, 0).r), float(0))
+        const r = inside.select(asFloat(at(1, 0).r), float(0))
+        const u = inside.select(asFloat(at(0, -1).r), float(0))
+        const d = inside.select(asFloat(at(0, 1).r), float(0))
+        const lap = l.add(r).add(u).add(d).sub(h.mul(4))
+        // The step, then the sources: a body pushes the surface DOWN where it
+        // stands, by a bump whose width is its own radius.
+        const next = float(2).mul(h).sub(hPrev).add(lap.mul(C2 * C2)).mul(DAMP).toVar()
+        Loop(count as unknown as number, ({ i }) => {
+          const s = asVec4(stamps.element(i)) // x, z, radius, push
+          const dist = vec2(wx.sub(s.x), wz.sub(s.y)).length().div(s.z)
+          const bump = float(1).sub(dist.mul(dist)).max(0)
+          next.subAssign(s.w.mul(bump.mul(bump)))
+        })
+        // The gradient of what was just computed, from the neighbours' OLD
+        // heights: one step stale, which nothing can see, and it saves a
+        // second pass.
+        const gx = r.sub(l).div(2 * TEXEL)
+        const gz = d.sub(u).div(2 * TEXEL)
+        textureStore(write, ivec2(x, y), vec4(next, h, gx, gz)).toStack()
+      })
     })
-    // The gradient of what was just computed, from the neighbours' OLD
-    // heights: one step stale, which nothing can see, and it saves a
-    // second pass.
-    const gx = r.sub(l).div(2 * TEXEL)
-    const gz = d.sub(u).div(2 * TEXEL)
-    return asVec4(vec4(next, h, gx, gz))
-  }
-  const grid = makePingPong(view, N, texel)
-  const node = grid.node
+  const toB = step(texture(texA), texB)().compute(N * N) as unknown as ComputeNode
+  const toA = step(texture(texB), texA)().compute(N * N) as unknown as ComputeNode
+  let latest: 'A' | 'B' = 'A'
 
   const arr = stamps.array as THREE.Vector4[]
   /** This frame's stampers — allocated ONCE at its cap and filled by index,
@@ -270,10 +286,30 @@ export function makeRippleField(view: View): RippleField {
         // The window moves once a frame, not once a step: the second step of a
         // slow frame reads the field it just wrote, in place.
         if (n === 1) prevOrigin.value.copy(origin.value)
-        grid.step(v.renderer)
+        if (latest === 'A') {
+          v.renderer.compute(toB)
+          latest = 'B'
+          node.value = texB
+        } else {
+          v.renderer.compute(toA)
+          latest = 'A'
+          node.value = texA
+        }
       }
     },
   }
   return api
 }
 
+function makeTex(): StorageTexture {
+  const t = new StorageTexture(N, N)
+  t.type = THREE.HalfFloatType
+  t.format = THREE.RGBAFormat
+  t.generateMipmaps = false
+  t.flipY = false
+  t.minFilter = THREE.LinearFilter
+  t.magFilter = THREE.LinearFilter
+  t.wrapS = THREE.ClampToEdgeWrapping
+  t.wrapT = THREE.ClampToEdgeWrapping
+  return t
+}

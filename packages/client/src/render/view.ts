@@ -11,12 +11,10 @@ import {
   classify,
   describeDevice,
   parseDeviceOverride,
-  pickBackend,
   probeSignals,
   type AdapterInfo,
   type DeviceProfile,
 } from '../device'
-import { isHandheld } from '../input/touch'
 
 /** @types/three declares `PassNode` only as its module's default export, not
  *  on the `three/webgpu` barrel — this is the same class, named off the
@@ -31,10 +29,6 @@ export interface View {
    *  `View` because the world's `environment` hook already receives one, so
    *  the presets can pick a default with no new seam. Never re-probed. */
   device: DeviceProfile
-  /** Drawing through three's WebGL2 backend (ADR 0128): no compute, no
-   *  storage textures, no indirect draws. Every system that dispatches a
-   *  compute reads this and takes its WebGL path. */
-  webgl: boolean
   /** The resolution governor's factor, 0.5…1 (ADR 0117). The framework writes
    *  it; content's `applyResolution` reads it — the buffer keeps one owner. */
   dynamicScale: number
@@ -80,10 +74,11 @@ const BLOOM_RADIUS = 0.3
 const BLOOM_THRESHOLD = 1.15
 
 /**
- * The door for a renderer that would not start. It used to be the WebGPU-only
- * gate (schizo ADR 0015); since ADR 0128 a handheld, or a browser with no
- * WebGPU, draws through three's WebGL2 backend instead, so this now shows only
- * when `init()` itself fails.
+ * Schizo renders WebGPU-only (schizo ADR 0015): no WebGL fallback backend, no
+ * second code path to keep honest. A browser without WebGPU gets this door —
+ * a plain statement of what's needed — and makeView throws so the app never
+ * half-starts. The gate runs BEFORE constructing the renderer, because
+ * WebGPURenderer would otherwise silently fall back to its WebGL2 backend.
  */
 /**
  * The most device pixels we will render per CSS pixel.
@@ -126,27 +121,19 @@ function webgpuDoor(mount: HTMLElement, detail: string): Error {
  * failing loudly at the door instead of weirdly at first render.
  */
 export async function makeView(mount: HTMLElement = document.body): Promise<View> {
-  const backend = pickBackend(location.search, isHandheld(), 'gpu' in navigator)
-  const webgl = backend === 'webgl'
+  if (!('gpu' in navigator)) throw webgpuDoor(mount, 'navigator.gpu is not available')
 
   // The adapter, asked for twice on purpose: three requests its own inside
   // `init()` and keeps only the device, so `adapter.info` — the strings the
   // classifier reads — is unreachable afterwards. `high-performance` goes to
   // both requests; on a two-GPU laptop the default may hand us the integrated
   // part. The browser may ignore it, so the classifier reads what it got.
-  // The WebGL backend reads its strings off the GL context after init instead.
-  let adapterInfo = webgl ? null : await readAdapterInfo()
+  const adapterInfo = await readAdapterInfo()
 
   // trackTimestamp: the backend only engages it when the adapter has
   // 'timestamp-query', so this is free where unsupported and gives the HUD
   // real GPU frame time where it isn't.
-  const renderer = new WebGPURenderer({
-    antialias: true,
-    trackTimestamp: true,
-    powerPreference: 'high-performance',
-    forceWebGL: webgl,
-  })
-  console.info(`[schizo] backend: ${backend}`)
+  const renderer = new WebGPURenderer({ antialias: true, trackTimestamp: true, powerPreference: 'high-performance' })
   // The boot default only — a world's preset owns this from its `environment`
   // hook onward (`bufferScale`).
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, PIXEL_RATIO_CAP))
@@ -161,7 +148,6 @@ export async function makeView(mount: HTMLElement = document.body): Promise<View
   } catch (e) {
     throw webgpuDoor(mount, `adapter refused: ${e instanceof Error ? e.message : e}`)
   }
-  if (webgl) adapterInfo = readGlInfo(renderer)
   mount.appendChild(renderer.domElement)
 
   const scene = new THREE.Scene()
@@ -211,23 +197,7 @@ export async function makeView(mount: HTMLElement = document.body): Promise<View
   const device = classify(probeSignals(renderer as unknown as Parameters<typeof probeSignals>[0], adapterInfo), parseDeviceOverride(location.search))
   console.info(`[schizo] device: ${describeDevice(device)}`)
 
-  return { renderer, scene, camera, render, post, scenePass, device, webgl, dynamicScale: 1, onResize }
-}
-
-/** The GPU's own name off the GL context — the classifier's adapter strings
- *  for the WebGL backend. `WEBGL_debug_renderer_info` is masked on some
- *  browsers; then the classifier's handheld fallbacks decide. */
-function readGlInfo(renderer: WebGPURenderer): AdapterInfo | null {
-  try {
-    const gl = (renderer.backend as unknown as { gl?: WebGL2RenderingContext }).gl
-    if (!gl) return null
-    const ext = gl.getExtension('WEBGL_debug_renderer_info')
-    const vendor = String(gl.getParameter(ext ? ext.UNMASKED_VENDOR_WEBGL : gl.VENDOR) ?? '')
-    const desc = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '')
-    return { vendor: vendor.toLowerCase(), architecture: '', device: '', description: desc.toLowerCase() }
-  } catch {
-    return null
-  }
+  return { renderer, scene, camera, render, post, scenePass, device, dynamicScale: 1, onResize }
 }
 
 /** The adapter's own account of itself, or null — a normal answer: some

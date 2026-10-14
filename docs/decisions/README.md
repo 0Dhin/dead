@@ -165,7 +165,6 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0125](0125-a-frame-is-never-one-bad-pixel-from-black.md) | A frame is never one bad pixel from black: the fog's optical depth saturates (one Inf became one NaN pixel and the bloom made it the whole picture), a finiteness test guards the two nodes that spread, and the warm's wait ends on a stall rather than a clock |
 | [0126](0126-a-governor-may-only-read-what-it-can-shed.md) | A governor may only read what it can shed, and a scene is not one object per thing: the scatter folds into `BatchedMesh` multi-draws that still cull per placement, the load governor stops reading a catch-up step as overload when there is nothing worth shedding, and the far band's silhouette advances on the far stride at every shed level |
 | [0127](0127-a-biome-owns-its-water-and-the-air-stops-thickening.md) | A biome owns its water, and the air stops thickening: the ground's and the water's colours become one `Palette` a second environment can restate, the meadow's pool goes eutrophic (absorption is the identity, the hex is the residue), a mood may light and tint it, the mist layer saturates below the floor so the pools are not erased by the air they sit in, and `Look.fall` splits into speed, size and wet |
-| [0128](0128-a-phone-draws-through-webgl.md) | A phone draws through WebGL: handhelds take three's WebGL2 backend, the lattice draws uncompacted and capped, the press and ripple fields step through a render target, the froxel is never built there |
 
 ## Ancestors (cited from this codebase)
 
