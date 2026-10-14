@@ -9,6 +9,7 @@ import {
   FPS_CAP_SETTING_KEY,
   clearSetting,
   defaultEnvironment,
+  isHandheld,
   readSettingIndex,
   writeSetting,
   type EnvFrame,
@@ -641,8 +642,11 @@ export function environment(view: View): Environment {
    *  frame. */
   const bufSize = new THREE.Vector2()
 
-  const apply = (name: QualityName): void => {
+  const apply = (name: QualityName, fromMenu = false): void => {
     if (name === current) return
+    // The tier this machine was last seen drawing — what a device loss falls
+    // back to (see `onDeviceLost` below).
+    if (current !== null) lastGood = current
     current = name
     const q = tierFor(name)
 
@@ -747,7 +751,46 @@ export function environment(view: View): Environment {
     // loop suppresses itself for the compile and nothing here waits. No
     // settle: the world is already here, and waiting would let the frames it
     // waited for compile the new pass one first draw at a time.
-    void view.warm?.(false)
+    //
+    // NOT ON A PHONE, FROM THE MENU. The warm holds the frame while it forces
+    // the WHOLE map visible and compiles every pipeline in it, and only gives
+    // up after `WARM_STALL_MS` with no progress — on a phone CPU building
+    // node materials that is a long frozen screen per tap ("changing graphics
+    // freezes the game"). A phone compiles on first draw instead: a few short
+    // hitches over the next seconds of play rather than one long hold. The
+    // BOOT warm is untouched — it runs behind the loading screen.
+    if (!(fromMenu && isHandheld())) void view.warm?.(false)
+  }
+
+  // ---- A LOST GPU IS A RELOAD, NOT A FROZEN SCREEN -------------------------
+  //
+  // three's default `onDeviceLost` logs and sets `_isDeviceLost`, after which
+  // the renderer draws nothing ever again — the last frame stays on screen and
+  // the game looks hung. On a phone the likeliest trigger is a preset pick the
+  // GPU cannot hold (a bigger shadow map, MSAA, AO targets), so the recovery
+  // steps back to the tier it was last drawing at and reloads. Once per 30 s
+  // (sessionStorage), so a machine that loses its device at boot cannot loop.
+  let lastGood: QualityName | null = null
+  {
+    const r = view.renderer as unknown as { onDeviceLost?: (info: unknown) => void }
+    const prev = r.onDeviceLost?.bind(view.renderer)
+    r.onDeviceLost = (info: unknown): void => {
+      prev?.(info)
+      const why = (info as { reason?: string } | null)?.reason
+      if (why === 'destroyed') return // we tore it down on purpose
+      const RELOAD_KEY = 'schizo.deviceLostReload'
+      try {
+        const last = Number(sessionStorage.getItem(RELOAD_KEY) ?? '0')
+        if (Date.now() - last < 30_000) return
+        sessionStorage.setItem(RELOAD_KEY, String(Date.now()))
+      } catch {
+        /* no storage: still better to reload once than to sit frozen */
+      }
+      const back = lastGood ?? (current === 'off' ? null : 'low')
+      if (back !== null) writeSetting(GFX_KEY, String(QUALITY_NAMES.indexOf(back)))
+      console.warn(`[schizo] GPU device lost${why ? ` (${why})` : ''} — reloading at ${back ?? 'the same'} graphics`)
+      location.reload()
+    }
   }
 
   // Applied HERE, not left to the sidebar's mount callback: a world with
@@ -1020,7 +1063,7 @@ export function environment(view: View): Environment {
       // this once at mount with the restored value, which is the same one
       // `bootQuality` just applied.
       onSelect: (_i, option) => {
-        if (isQualityName(option)) apply(option)
+        if (isQualityName(option)) apply(option, true)
       },
     },
     {
