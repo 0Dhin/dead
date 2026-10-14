@@ -1,17 +1,12 @@
 import * as THREE from 'three'
-import { StorageTexture } from 'three/webgpu'
-import type { ComputeNode, Node, UniformNode } from 'three/webgpu'
+import type { Node, UniformNode } from 'three/webgpu'
 import {
-  Fn,
-  If,
   Loop,
   float,
-  instanceIndex,
   int,
   ivec2,
   smoothstep,
   texture,
-  textureStore,
   uniform,
   uniformArray,
   vec2,
@@ -20,6 +15,7 @@ import {
 import { bodyIdOf, geomHalfExtents, type PrimGeom, type SimWorld, type V3 } from '@schizo/engine'
 import type { View } from '@schizo/client'
 import { asFloat, asVec4 } from './tsl.view'
+import { makePingPong } from './pingpong.view'
 
 /**
  * THE PRESS FIELD — where the grass has been walked on, and for how long
@@ -97,9 +93,6 @@ export const pressAt = (field: PressField, xz: Node<'vec2'>) => {
 }
 
 export function makePressField(view: View): PressField {
-  const texA = makeTex()
-  const texB = makeTex()
-  const node = texture(texA)
   const origin = uniform(new THREE.Vector2())
   const prevOrigin = uniform(new THREE.Vector2())
   const decay = uniform(1)
@@ -107,53 +100,41 @@ export function makePressField(view: View): PressField {
   const stamps = uniformArray(Array.from({ length: MAX_STAMPS }, () => new THREE.Vector4()))
   const count = uniform(0, 'int')
 
-  /**
-   * One direction of the ping-pong: read `prev`, write `out`. Built TWICE,
-   * once each way, because a compute captures the storage texture it writes
-   * at build time — swapping texture objects underneath one compute left it
-   * reading and writing the same texture, which WebGPU refuses every frame
-   * ("writable usage and another usage in the same synchronization scope")
-   * and the field went dead.
-   */
-  const step = (prevNode: ReturnType<typeof texture>, write: StorageTexture) => Fn(() => {
-    const idx = int(instanceIndex)
-    const x = idx.mod(N)
-    const y = idx.div(N)
-    If(idx.lessThan(N * N), () => {
-      const wx = origin.x.add(float(x).add(0.5).mul(TEXEL))
-      const wz = origin.y.add(float(y).add(0.5).mul(TEXEL))
-      // Where this texel was in the previous window, or nothing if it has
-      // just scrolled in.
-      const px = wx.sub(prevOrigin.x).div(TEXEL).sub(0.5)
-      const py = wz.sub(prevOrigin.y).div(TEXEL).sub(0.5)
-      const inside = px.greaterThanEqual(1).and(px.lessThan(N - 2)).and(py.greaterThanEqual(1)).and(py.lessThan(N - 2))
-      const rpx = px.round()
-      const rpy = py.round()
-      // `.load` on the node so the ping-pong's `.value` swap reaches the
-      // reads; `textureLoad(prevNode.value, …)` would bake the first texture
-      // in and read the one being written every other frame.
-      const at = (dx: number, dy: number) =>
-        asFloat(prevNode.load(ivec2(int(rpx.add(dx).clamp(0, N - 1)), int(rpy.add(dy).clamp(0, N - 1)))).r)
-      const prev = inside.select(at(0, 0), float(0))
-      const gx = inside.select(at(1, 0).sub(at(-1, 0)).div(2 * TEXEL), float(0))
-      const gz = inside.select(at(0, 1).sub(at(0, -1)).div(2 * TEXEL), float(0))
-      const target = float(0).toVar()
-      Loop(count as unknown as number, ({ i }) => {
-        const s = asVec4(stamps.element(i)) // x, z, radius, strength
-        const d = vec2(wx.sub(s.x), wz.sub(s.y)).length().div(s.z)
-        target.assign(target.max(s.w.mul(float(1).sub(smoothstep(PLATEAU, 1, d)))))
-      })
-      // Decay toward nothing; rise toward a presser over the attack time.
-      const decayed = prev.mul(decay)
-      const ramped = prev.add(target.sub(prev).mul(attack))
-      const press = decayed.max(ramped).clamp(0, 1)
-      textureStore(write, ivec2(x, y), vec4(press, gx, gz, 1)).toStack()
+  /** One texel of a step: re-read through the window's offset, press toward
+   *  this frame's stamps, decay. Stepped by `pingpong.view.ts`, which runs it
+   *  as a compute on WebGPU and a full-screen pass on WebGL (ADR 0128). */
+  const texel = (prevNode: ReturnType<typeof texture>, x: Node<'int'>, y: Node<'int'>) => {
+    const wx = origin.x.add(float(x).add(0.5).mul(TEXEL))
+    const wz = origin.y.add(float(y).add(0.5).mul(TEXEL))
+    // Where this texel was in the previous window, or nothing if it has
+    // just scrolled in.
+    const px = wx.sub(prevOrigin.x).div(TEXEL).sub(0.5)
+    const py = wz.sub(prevOrigin.y).div(TEXEL).sub(0.5)
+    const inside = px.greaterThanEqual(1).and(px.lessThan(N - 2)).and(py.greaterThanEqual(1)).and(py.lessThan(N - 2))
+    const rpx = px.round()
+    const rpy = py.round()
+    // `.load` on the node so the ping-pong's `.value` swap reaches the
+    // reads; `textureLoad(prevNode.value, …)` would bake the first texture
+    // in and read the one being written every other frame.
+    const at = (dx: number, dy: number) =>
+      asFloat(prevNode.load(ivec2(int(rpx.add(dx).clamp(0, N - 1)), int(rpy.add(dy).clamp(0, N - 1)))).r)
+    const prev = inside.select(at(0, 0), float(0))
+    const gx = inside.select(at(1, 0).sub(at(-1, 0)).div(2 * TEXEL), float(0))
+    const gz = inside.select(at(0, 1).sub(at(0, -1)).div(2 * TEXEL), float(0))
+    const target = float(0).toVar()
+    Loop(count as unknown as number, ({ i }) => {
+      const s = asVec4(stamps.element(i)) // x, z, radius, strength
+      const d = vec2(wx.sub(s.x), wz.sub(s.y)).length().div(s.z)
+      target.assign(target.max(s.w.mul(float(1).sub(smoothstep(PLATEAU, 1, d)))))
     })
-  })
-  const toB = step(texture(texA), texB)().compute(N * N) as unknown as ComputeNode
-  const toA = step(texture(texB), texA)().compute(N * N) as unknown as ComputeNode
-  /** Which texture holds this frame's field. */
-  let latest: 'A' | 'B' = 'A'
+    // Decay toward nothing; rise toward a presser over the attack time.
+    const decayed = prev.mul(decay)
+    const ramped = prev.add(target.sub(prev).mul(attack))
+    const press = decayed.max(ramped).clamp(0, 1)
+    return asVec4(vec4(press, gx, gz, 1))
+  }
+  const grid = makePingPong(view, N, texel)
+  const node = grid.node
 
   const arr = stamps.array as THREE.Vector4[]
   /** This frame's nearest pressers. Allocated ONCE at its cap and filled by
@@ -210,31 +191,9 @@ export function makePressField(view: View): PressField {
       count.value = nearLen
       // Read the last frame's field, write this frame's, and point the grass
       // at what was just written.
-      if (latest === 'A') {
-        v.renderer.compute(toB)
-        latest = 'B'
-        node.value = texB
-      } else {
-        v.renderer.compute(toA)
-        latest = 'A'
-        node.value = texA
-      }
+      grid.step(v.renderer)
     },
   }
   return api
 }
 
-function makeTex(): StorageTexture {
-  const t = new StorageTexture(N, N)
-  t.type = THREE.HalfFloatType
-  t.format = THREE.RGBAFormat
-  t.generateMipmaps = false
-  // A Texture's default is to flip on upload; a storage texture is written
-  // by coordinate and read by uv, and those must agree.
-  t.flipY = false
-  t.minFilter = THREE.LinearFilter
-  t.magFilter = THREE.LinearFilter
-  t.wrapS = THREE.ClampToEdgeWrapping
-  t.wrapT = THREE.ClampToEdgeWrapping
-  return t
-}

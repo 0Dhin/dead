@@ -711,7 +711,7 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
     //     so the compute's cull and this agree
     const d = latticeXZ.sub(uCam.xz).length()
     const fade = smoothstep(ring.in0, ring.in1 + 1e-3, d).mul(
-      float(1).sub(smoothstep(float(ring.out0).mul(cull.reach), float(ring.out1).mul(cull.reach), d)),
+      float(1).sub(smoothstep(float(ring.out0).mul(a.reach), float(ring.out1).mul(a.reach), d)),
     )
     // --- THE BASE: what the ground and the clump say, before any species has
     //     an opinion. Every ring pays this and only this in common.
@@ -795,7 +795,7 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
     // Everything about placing it — the fold, the cone, the atomics, the
     // record, the indirect draw — is `lattice.view.ts`. What this ring
     // supplies is the gate.
-    const lat = makeRing(ring, geo, cull, (a) => bladeAt(ring, a).alive)
+    const lat = makeRing(ring, geo, cull, (a) => bladeAt(ring, a).alive, view.webgl)
     const b = bladeAt(ring, lat)
     const { rootXZ, ground, tuft, clump, cover, r1, r2, r4, moist } = b
     // A floating species rides the wave field: the root bobs by its height and
@@ -1008,7 +1008,9 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
 
     const mat = makeCelMaterial({ colorNode: col, rimStrength: 0 })
     const m = mat as unknown as { positionNode: unknown; normalNode: unknown; emissiveNode: unknown }
-    m.positionNode = p
+    // WebGL draws the whole window (lattice.view.ts, `WEBGL_MAX_W`): a cell the
+    // scatter would have dropped collapses to a point and rasterises nothing.
+    m.positionNode = lat.webgl ? lat.inView.and(b.alive).select(p, vec3(0, 0, 0)) : p
     m.normalNode = transformNormalToView(normal)
     m.emissiveNode = species.glow ? glow : vec3(0, 0, 0)
     mat.side = THREE.DoubleSide
@@ -1041,6 +1043,8 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
       // is ONE call with every ring in it — the renderer's array form puts
       // them in a single pass — and the three stages are three passes, because
       // a pass boundary is the ordering guarantee the cap depends on.
+      // WebGL has nothing to dispatch: each instance finds its own cell.
+      if (view.webgl) return
       view.renderer.compute(arms)
       view.renderer.compute(scatters)
       view.renderer.compute(caps)

@@ -6,6 +6,7 @@ import {
   atomicAdd,
   atomicAnd,
   atomicMin,
+  bool,
   float,
   fract,
   instanceIndex,
@@ -189,7 +190,27 @@ export interface RingArgs {
    *  everything is hashed from, so a narrower window is a smaller view of the
    *  same field — and the compute and the draw must agree on it to the cell. */
   readonly halfW: Node<'float'>
+  /** This ring's multiplier on its out-distances. `cull.reach` itself on
+   *  WebGPU; on WebGL it is pulled in further whenever the window had to be
+   *  narrowed under {@link WEBGL_MAX_W}, so the fade still lands inside the
+   *  window instead of against its square edge. */
+  readonly reach: Node<'float'>
 }
+
+/**
+ * THE WEBGL PATH (ADR 0128). WebGL2 has no atomics, no storage textures and no
+ * indirect draw, so there is no compaction: the draw is every cell of the
+ * window, each instance derives its OWN cell from `instanceIndex`, and the
+ * caller collapses the ones that fail `inView` or its own `alive` to a point
+ * (zero-area triangles — the rasteriser drops them, no fragment is shaded).
+ *
+ * That makes the vertex stage pay for rejected cells, so the window is capped:
+ * at most `WEBGL_MAX_W²` instances per ring. A ring wider than that draws a
+ * smaller window and pulls its fade in to match (`reach`).
+ */
+export const WEBGL_MAX_W = 150
+/** Metres of window left beyond the fade's end, so the square edge never shows. */
+const WEBGL_EDGE = 1
 
 export interface Ring extends RingArgs {
   /** Metres per cell — carried so `driveCells` needs no parallel table of
@@ -200,6 +221,13 @@ export interface Ring extends RingArgs {
   readonly arm: ComputeNode
   readonly scatter: ComputeNode
   readonly cap: ComputeNode
+  /** True when this ring draws through the WebGL path: no computes to
+   *  dispatch, and the caller must collapse instances that fail
+   *  `inView.and(alive)`. */
+  readonly webgl: boolean
+  /** The ring + cone test, for the WebGL path's vertex shader. Constant true
+   *  on WebGPU, where the scatter already applied it. */
+  readonly inView: Node<'bool'>
   /**
    * Narrow the window to `w` cells a side: `w²` threads dispatched, `w²`
    * cells walked. Tier-time, never per frame — see `windowFor`.
@@ -232,12 +260,14 @@ export function makeRing(
   geo: THREE.InstancedBufferGeometry,
   cull: Cull,
   alive: (a: RingArgs) => Node<'bool'>,
+  webgl = false,
 ): Ring {
   const camCell = uniform(new THREE.Vector2())
   /** The live window, in cells. `shape.w` is its widest — the value the ring
    *  was authored for at reach 1 — and `setWindow` only ever narrows it. */
   const uW = uniform(shape.w, 'int')
   const halfW = asFloat(float(uW).mul(0.5))
+  if (webgl) return makeGlRing(shape, geo, cull, camCell, uW, halfW)
   const [cw, ch] = shape.cap
   const capacity = cw * ch
   const indexCount = geo.getIndex()!.count
@@ -295,7 +325,7 @@ export function makeRing(
       const facing = to.div(d.max(1e-4)).dot(cull.fwd)
       const seen = facing.greaterThan(cull.cos).or(d.lessThan(CULL_KEEP))
       If(inRing.and(seen), () => {
-        If(alive({ camCell, lx: asFloat(lx), lz: asFloat(lz), halfW }), () => {
+        If(alive({ camCell, lx: asFloat(lx), lz: asFloat(lz), halfW, reach: cull.reach }), () => {
           const slot = atomicAdd(ind.element(ARG_INSTANCE_COUNT), uint(1))
           If(slot.lessThan(uint(capacity)), () => {
             const s = int(slot)
@@ -319,6 +349,9 @@ export function makeRing(
     lx: asFloat(texel.r),
     lz: asFloat(texel.g),
     halfW,
+    reach: cull.reach,
+    webgl: false,
+    inView: bool(true),
     spacing: shape.spacing,
     capacity,
     arm,
@@ -334,6 +367,64 @@ export function makeRing(
       // so this is a live number, not a rebuild.
       scatter.count = n * n
     },
+  }
+}
+
+/**
+ * The WebGL ring (see {@link WEBGL_MAX_W}): every cell of the window drawn,
+ * each instance its own cell, nothing dispatched. The ring + cone test is the
+ * scatter's, verbatim, so a cell the WebGPU path would keep is kept here.
+ */
+function makeGlRing(
+  shape: RingShape,
+  geo: THREE.InstancedBufferGeometry,
+  cull: Cull,
+  camCell: RingArgs['camCell'],
+  uW: ReturnType<typeof uniform<'int', number>>,
+  halfW: Node<'float'>,
+): Ring {
+  const uScale = uniform(1)
+  const reach = asFloat(cull.reach.mul(uScale))
+  const idx = int(instanceIndex)
+  const lx = asFloat(float(idx.mod(uW)))
+  const lz = asFloat(float(idx.div(uW)))
+  const ix = camCell.x.add(lx).sub(halfW)
+  const iz = camCell.y.add(lz).sub(halfW)
+  const r1 = hash2(vec2(ix, iz))
+  const r2 = hash2(vec2(ix, iz).add(vec2(7.3, 1.1)))
+  const latticeXZ = vec2(ix.add(r1).mul(shape.spacing), iz.add(r2).mul(shape.spacing))
+  const to = latticeXZ.sub(cull.cam.xz)
+  const d = to.length()
+  const inRing = d.greaterThan(shape.in0 - 1e-3).and(d.lessThan(float(shape.out1).mul(reach)))
+  const facing = to.div(d.max(1e-4)).dot(cull.fwd)
+  const seen = facing.greaterThan(cull.cos).or(d.lessThan(CULL_KEEP))
+  const set = (w: number): void => {
+    const want = Math.max(2, Math.min(shape.w, Math.round(w)))
+    const n = Math.min(want, 2 * Math.floor(WEBGL_MAX_W / 2))
+    uW.value = n
+    geo.instanceCount = n * n
+    // `want / shape.w` is the reach the caller asked this window for. When the
+    // cap bit, the fade comes in to finish WEBGL_EDGE short of the window.
+    const asked = (want / shape.w) * shape.out1
+    const fits = (n * shape.spacing) / 2 - WEBGL_EDGE
+    uScale.value = n < want && asked > 0 ? Math.max(0.05, Math.min(1, fits / asked)) : 1
+  }
+  set(shape.w)
+  const none = Fn(() => {})().compute(1) as unknown as ComputeNode
+  return {
+    camCell,
+    lx,
+    lz,
+    halfW,
+    reach,
+    spacing: shape.spacing,
+    capacity: WEBGL_MAX_W * WEBGL_MAX_W,
+    arm: none,
+    scatter: none,
+    cap: none,
+    webgl: true,
+    inView: inRing.and(seen),
+    setWindow: set,
   }
 }
 

@@ -324,6 +324,26 @@ export function parseDeviceOverride(search: string): { class?: DeviceClass; gpu?
   return out.class === undefined && out.gpu === undefined ? undefined : out
 }
 
+export type Backend = 'webgpu' | 'webgl'
+
+/**
+ * Which GPU API this tab draws through (ADR 0128).
+ *
+ * A HANDHELD draws through three's WebGL2 backend. The same node materials and
+ * the same post graph compile to GLSL there, and mobile WebGL drivers are the
+ * mature path — a Mali phone that runs a WebGL game smoothly lagged under
+ * WebGPU. Desks keep WebGPU. A browser with no `navigator.gpu` takes WebGL
+ * rather than the door. `?gl=webgl` / `?gl=webgpu` force it for this tab; a
+ * forced WebGPU with no WebGPU in the browser still falls back.
+ */
+export function pickBackend(search: string, handheld: boolean, hasGpu: boolean): Backend {
+  const p = new URLSearchParams(search).get('gl')
+  if (p === 'webgl') return 'webgl'
+  if (p === 'webgpu') return hasGpu ? 'webgpu' : 'webgl'
+  if (!hasGpu) return 'webgl'
+  return handheld ? 'webgl' : 'webgpu'
+}
+
 // ── THE PROBE ─────────────────────────────────────────────────────────────
 
 /** The renderer surface this reads, narrowed to what it actually touches so

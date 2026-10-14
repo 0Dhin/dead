@@ -450,7 +450,7 @@ export function makeBugs(view: View, terrain: TerrainView, press: PressField, cu
     }
     const d = xz.sub(cull.cam.xz).length()
     const fade = smoothstep(ring.in0, ring.in1 + 1e-3, d).mul(
-      float(1).sub(smoothstep(float(ring.out0).mul(cull.reach), float(ring.out1).mul(cull.reach), d)),
+      float(1).sub(smoothstep(float(ring.out0).mul(a.reach), float(ring.out1).mul(a.reach), d)),
     )
     const want = uDensity.mul(ring.density).mul(fade).mul(asFloat(ring.where(gate)))
     return { r1, r2, r3, r4, xz, ground, alive: r3.lessThan(want) }
@@ -460,7 +460,7 @@ export function makeBugs(view: View, terrain: TerrainView, press: PressField, cu
     const ring = BUG_RINGS[which]!
     const spec = BUGS[ring.bug]!
     const geo = bodyQuad()
-    const lat = makeRing(ring, geo, cull, (a) => bugAt(ring, a).alive)
+    const lat = makeRing(ring, geo, cull, (a) => bugAt(ring, a).alive, view.webgl)
     const b = bugAt(ring, lat)
 
     const ax = attribute<'vec3'>('position', 'vec3').x
@@ -507,7 +507,9 @@ export function makeBugs(view: View, terrain: TerrainView, press: PressField, cu
     const col = asVec3(varying(body))
     const mat = makeCelMaterial({ colorNode: col, rimStrength: 0 })
     const m = mat as unknown as { positionNode: unknown; normalNode: unknown; emissiveNode: unknown }
-    m.positionNode = p
+    // WebGL draws the whole window (lattice.view.ts, `WEBGL_MAX_W`): a cell the
+    // scatter would have dropped collapses to a point and rasterises nothing.
+    m.positionNode = lat.webgl ? lat.inView.and(b.alive).select(p, vec3(0, 0, 0)) : p
     // A billboard carries no `normal` attribute, and the toon ramp dots one
     // unconditionally — left to itself it read whatever was in that slot and
     // every insect came out flat white. Lit from above, like the field it
@@ -550,6 +552,8 @@ export function makeBugs(view: View, terrain: TerrainView, press: PressField, cu
       uRight.value.set(m[0]!, m[1]!, m[2]!)
       uUp.value.set(m[4]!, m[5]!, m[6]!)
       driveCells(active, cull.cam.value)
+      // WebGL has nothing to dispatch: each instance finds its own cell.
+      if (view.webgl) return
       view.renderer.compute(arms)
       view.renderer.compute(scatters)
       view.renderer.compute(caps)

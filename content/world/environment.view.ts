@@ -551,7 +551,13 @@ export function environment(view: View): Environment {
   /** A preset as this machine may actually run it: `capForDevice` drops what
    *  compatibility mode cannot allocate, so a player who picks HIGH on such a
    *  phone gets HIGH's look rather than a lost device. Only ever caps down. */
-  const tierFor = (name: QualityName): Quality => capForDevice(resolveQuality(name), view.device ?? null)
+  // WebGL (ADR 0128) has no compute and no storage textures, so the froxel
+  // volume cannot be built there at any tier — the box march and god rays
+  // carry the look instead.
+  const tierFor = (name: QualityName): Quality => {
+    const q = capForDevice(resolveQuality(name), view.device ?? null)
+    return view.webgl && q.froxel > 0 ? { ...q, froxel: 0 } : q
+  }
 
   /** The Resolution row's pick, as an index into `RESOLUTION_SCALES`. Held
    *  rather than read from storage per use so the two owners of the drawing
