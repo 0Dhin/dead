@@ -1106,7 +1106,7 @@ export function environment(view: View): Environment {
       key: AVATARS_SETTING_KEY,
       label: 'Bodies',
       options: ['Avatars', 'Prims'],
-      initial: 0,
+      initial: 1,
       onSelect: () => {},
     },
     {

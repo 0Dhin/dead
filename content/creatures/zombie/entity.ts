@@ -81,7 +81,6 @@ export default makeZombie({
 
   MAX_HEALTH: 100,
 
-  // LIMB_DETACH is left at its default (off): every zombie in this kit wears a
-  // .vrm, and a severed limb cannot travel on a bone welded to its parent. See
-  // the flag's own docs in ../zombie-brain.ts.
+  // LIMB_DETACH is left at its default (ON): a ruined limb comes off, and the
+  // default Prims body draws it travelling. See ../zombie-brain.ts.
 })

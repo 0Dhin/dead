@@ -117,7 +117,7 @@ export type { ActionDef } from './render/rig/actions'
 // tier and `createApp` all share it — exported so a site can WARM it (a title
 // screen preloading the skins the game is about to wear, ADR 0119) and be
 // certain it warmed the cache the game reads rather than a second one.
-export { AvatarSync, AVATARS_SETTING_KEY, AVATAR_BUDGET, GRIP_TRIM, DEFAULT_VRM_BONE_MAP, avatarsEnabled, defaultLoader, makeSharedVrmLoader, parseVrm, type AvatarSkin, type SharedVrmLoader, type VrmLike, type VrmLoader } from './render/avatar'
+export { AvatarSync, AVATARS_SETTING_KEY, AVATAR_BUDGET, GRIP_TRIM, DEFAULT_VRM_BONE_MAP, avatarsEnabled, setAvatarsDefault, defaultLoader, makeSharedVrmLoader, parseVrm, type AvatarSkin, type SharedVrmLoader, type VrmLike, type VrmLoader } from './render/avatar'
 export {
   SpeedLines,
   SPEEDLINES_SETTING_KEY,

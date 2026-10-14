@@ -7,6 +7,7 @@ import {
   defaultLoader,
   isHandheld,
   readSettingIndex,
+  setAvatarsDefault,
   writeSetting,
   type SchizoApp,
 } from '@schizo/client'
@@ -197,6 +198,9 @@ const hubUrl = matchCode
 // against `?mode=sandbox&horde=N` with ` open. It is also how ADR 0015's
 // dismemberment gets WATCHED, since a severed limb cannot travel on a welded
 // bone (that flag is sim state and stays a spawn param — this does not set it).
+// This game opens on PRIMS: the body dismemberment draws on (zombies ship
+// LIMB_DETACH on). A stored pick from Settings → Bodies still wins.
+setAvatarsDefault(false)
 const avatarsParam = q.get('avatars')
 if (avatarsParam === 'off' || avatarsParam === 'on') {
   writeSetting(AVATARS_SETTING_KEY, avatarsParam === 'off' ? '1' : '0')

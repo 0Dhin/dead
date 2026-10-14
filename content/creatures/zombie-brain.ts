@@ -348,8 +348,11 @@ interface ZombieVariantConfig {
   HEADSHOT_MULT?: number
   HORDE_ATTACK: number
   /**
-   * Does a ruined limb come OFF, or just stop working? Default false — it
-   * stops working.
+   * Does a ruined limb come OFF, or just stop working? Default TRUE — it
+   * comes off (user call, 2026-10-14: shot-off heads/arms/legs, and a zombie
+   * that loses a leg hops on the one it has left, are the game). Prims are
+   * the default body for the same reason; the VRM caveat below only applies
+   * to a player who picks Avatars, who gets the old slack-limb look instead.
    *
    * ADR 0015's dismemberment cuts the joint and the part becomes debris, which
    * on a PRIM body is exactly right: the severed lane's tone pins at 0 and the
@@ -543,7 +546,7 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
          *  machinery stays exercisable (and one day fieldable) on a def whose
          *  default is slack. Resolved once, at spawn: params belong to the
          *  spawn op and the limb ledger outlives it. */
-        detach: (params.detach === undefined ? cfg.LIMB_DETACH === true : params.detach === true) ? 1 : 0,
+        detach: (params.detach === undefined ? cfg.LIMB_DETACH !== false : params.detach === true) ? 1 : 0,
         hx: 0, hz: 1, wx: 0, wz: 1, think: 0,
         band: bandRadiusOf(params),
         rest: 0,

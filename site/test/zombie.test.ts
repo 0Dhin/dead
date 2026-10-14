@@ -244,7 +244,8 @@ describe('zombie (behavior, solo)', () => {
   }, 30_000)
 
   /**
-   * LIMB_DETACH off: a ruined arm goes SLACK rather than coming off.
+   * LIMB_DETACH off (now an opt-out — the default cuts, see the next test):
+   * a ruined arm goes SLACK rather than coming off.
    *
    * The reason is the skin. ADR 0015's cut is right for a prim body — the
    * severed lane pins at 0 and the rig draws the bone where the debris
@@ -252,13 +253,14 @@ describe('zombie (behavior, solo)', () => {
    * retarget is rotation-only, so a detached arm cannot travel: it stays on
    * the shoulder copying the rotation of a chunk that is both far away and
    * (the prim body being hidden under the avatar) invisible. Every zombie in
-   * this kit wears a .vrm now, so the cut is off by default.
+   * this kit wears a .vrm, so a spawn that will be drawn skinned can ask for
+   * `{ detach: false }`.
    *
    * Two halves, and the second is the one that makes it a FEATURE rather than
    * a deletion: nothing is severed, AND the ruined arm is dead weight, because
    * tone is the muscle gain as well as the render blend (ADR 0006).
    */
-  it('a ruined arm goes slack instead of coming off', async () => {
+  const ruinLeftArm = async (params: Record<string, unknown>) => {
     const { world, seq } = await setup()
     // A pawn in the room, and it is load-bearing rather than scenery: the LOD
     // hibernates the doll of a body nobody is near (ADR 0009), and a
@@ -266,7 +268,7 @@ describe('zombie (behavior, solo)', () => {
     // an empty world the arm would read 1 for the same reason a sleeping
     // body's does, and the test would be measuring the LOD, not the limb.
     seq.spawn('pawn', [4, 1.1, 0], qIdent(), 0)
-    const z = seq.spawn('zombie', [0, 0.9, 0], qIdent(), 0)
+    const z = seq.spawn('zombie', [0, 0.9, 0], qIdent(), 0, params)
     world.step(seq.drain())
     for (let t = 0; t < 60; t++) world.step() // settle on its feet
 
@@ -298,8 +300,18 @@ describe('zombie (behavior, solo)', () => {
 
     expect(st.health, 'still on its feet, not a corpse').toBeGreaterThan(0)
     expect(st.limb['shoulderL'] ?? 0, 'the left arm is ruined').toBeGreaterThanOrEqual(45)
+    return { world, st }
+  }
 
-    // THE INVARIANT. Turn LIMB_DETACH back on and this is `['shoulderL']`.
+  it('by default a ruined arm comes OFF (LIMB_DETACH defaults on)', async () => {
+    const { st } = await ruinLeftArm({})
+    expect(st.doll.severed, 'the arm was cut').toEqual(['shoulderL'])
+  }, 30_000)
+
+  it('a ruined arm goes slack instead of coming off', async () => {
+    const { world, st } = await ruinLeftArm({ detach: false })
+
+    // THE INVARIANT. With the cut asked off, nothing is severed.
     expect(st.doll.severed, 'nothing was cut').toEqual([])
 
     // …and the ruined arm is dead weight. Compared against the OTHER arm

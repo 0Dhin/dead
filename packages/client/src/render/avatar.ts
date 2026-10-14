@@ -217,15 +217,27 @@ export function avatarFitScale(vrmHeight: number, manualScale = 1, bodyHeight = 
  * spawn param; prims only make ADR 0015's result visible.
  *
  * Stored as a choice INDEX over `['Avatars', 'Prims']`, so `'1'` is prims and
- * anything else — including absent — is avatars.
+ * `'0'` avatars. ABSENT is the game's call (`setAvatarsDefault`): the framework
+ * says avatars, and this game's boot says prims (user call, 2026-10-14 — prims
+ * are the body dismemberment can be seen on). The key was renamed from
+ * `gfx.avatars` so a phone that once stored the old default starts fresh.
  */
-export const AVATARS_SETTING_KEY = 'gfx.avatars'
+export const AVATARS_SETTING_KEY = 'gfx.bodies'
+
+let avatarsDefault = true
+
+/** What `avatarsEnabled` answers when nothing is stored. A game sets it once
+ *  at boot, before the first frame; tests never call it, so they keep avatars. */
+export function setAvatarsDefault(on: boolean): void {
+  avatarsDefault = on
+}
 
 /** Polled per frame, like `render/audio.ts`'s volumes: a setting is a plain
  *  localStorage key with no change event, so polling is what makes the menu
  *  toggle land on the next frame rather than the next reload. */
 export function avatarsEnabled(): boolean {
-  return readSetting(AVATARS_SETTING_KEY) !== '1'
+  const v = readSetting(AVATARS_SETTING_KEY)
+  return v === null ? avatarsDefault : v !== '1'
 }
 
 /**
