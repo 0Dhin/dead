@@ -10,6 +10,7 @@ import {
   clearSetting,
   defaultEnvironment,
   isHandheld,
+  PIXEL_RATIO_CAP,
   readSettingIndex,
   writeSetting,
   type EnvFrame,
@@ -573,20 +574,41 @@ export function environment(view: View): Environment {
    */
   const applyResolution = (): void => {
     const q = tierFor(current ?? QUALITY_DEFAULT)
+    // THE UI NEVER LOSES PIXELS. The drawing buffer is the canvas the panels
+    // composite into, so it is held at the device's own ratio (capped as at
+    // boot) and NOTHING below moves it: not the Resolution row, not the
+    // governor, not a tier's pixel budget. Those three only ever shrink the
+    // WORLD — the scene pass, upscaled underneath a full-resolution interface.
+    // The cost is that everything after `renderOutput` (FSR1, the one fused
+    // grade/vignette/grain node, the UI composite) runs at the full buffer at
+    // every row; on a phone at LOW that is the buffer it already had, because
+    // the tier's own ratio of 2 binds there.
+    const dpr = Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1
+    const uiRatio = Math.min(dpr, PIXEL_RATIO_CAP)
+    if (view.renderer.getPixelRatio() !== uiRatio) view.renderer.setPixelRatio(uiRatio)
     // Three inputs, one owner: the tier's pixel budget, the player's row and
-    // the governor's factor (ADR 0117), resolved here and nowhere else. The
-    // CSS size is read fresh because a budget in megapixels is a function of
-    // the window's shape — `view.onResize` below is what re-asks.
-    view.renderer.setPixelRatio(
-      bufferScale(
-        q,
-        window.devicePixelRatio,
-        window.innerWidth,
-        window.innerHeight,
-        RESOLUTION_SCALES[resolution] ?? 1,
-        view.dynamicScale ?? 1,
-      ),
+    // the governor's factor (ADR 0117), resolved here and nowhere else — as a
+    // ratio, then expressed as a fraction of the buffer the world draws into.
+    // The CSS size is read fresh because a budget in megapixels is a function
+    // of the window's shape — `view.onResize` below is what re-asks.
+    const world = bufferScale(
+      q,
+      dpr,
+      window.innerWidth,
+      window.innerHeight,
+      RESOLUTION_SCALES[resolution] ?? 1,
+      view.dynamicScale ?? 1,
     )
+    worldScale = Math.min(1, world / uiRatio)
+    applySceneScale()
+  }
+  /** The world's share of the buffer (see `applyResolution`). Held because
+   *  `applyPost` builds a fresh scene pass on every tier switch, and that pass
+   *  is born at the tier's bare `renderScale`. */
+  let worldScale = 1
+  const applySceneScale = (): void => {
+    const q = tierFor(current ?? QUALITY_DEFAULT)
+    view.scenePass?.setResolutionScale(q.renderScale * worldScale)
   }
   view.onResize?.(() => applyResolution())
   /** The governor's factor as last applied — polled per frame below, the way
@@ -743,6 +765,9 @@ export function environment(view: View): Environment {
       godRays,
       froxels,
     )
+    // The fresh scene pass is at the tier's bare `renderScale`; put the
+    // row's and the governor's share back on it.
+    applySceneScale()
     // …and compile the new graph's pipelines HERE, where a menu is open and a
     // held frame is expected, rather than one first draw at a time over the
     // next minute of play. The pass's colour format and sample count are in

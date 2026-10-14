@@ -52,23 +52,20 @@ import type { DeviceClass, DeviceProfile } from '@schizo/client'
  * opposite. As a tier field neither could move alone — which is the same
  * argument `Bodies` and `Frame Rate` already make for themselves.
  *
- * ── WHY THE PIXEL RATIO AND NOT `renderScale` ──
+ * ── IT SHRINKS THE WORLD, NEVER THE UI ──
  *
- * `renderScale` shrinks the SCENE PASS only. Everything after `renderOutput` —
- * the grade, the selective saturation, local contrast, depth of field, the
- * vignette, the grain — and the UI composite all run at the FULL drawing
- * buffer, whatever the scene pass did. So on a 2× panel `renderScale` leaves
- * most of the post chain paying full price, and the pixel ratio is the only
- * lever that moves all of it. That is exactly the MacBook-Air case: a 1440×900
- * window at HIGH is a 2880×1800 buffer, 5.2 megapixels of post per frame.
+ * This used to move the renderer's pixel ratio, which shrank the whole canvas
+ * — and the UI composites into that canvas, so every button and readout went
+ * soft with the world. That was reversed by order: the interface is cheap and
+ * must always be sharp. `applyResolution` (environment.view.ts) now holds the
+ * drawing buffer at the device's own ratio and turns the row, the governor and
+ * the tier's pixel budget into the SCENE PASS's resolution scale instead. The
+ * price is that the post chain after `renderOutput` runs at the full buffer at
+ * every row — on a phone at LOW that is the buffer it already had.
  *
- * The cost of using it: the UI softens with the world, because they share the
- * buffer. Every game's resolution slider does this; it is worth knowing rather
- * than worth avoiding.
- *
- * It is applied LIVE — `setPixelRatio` resizes the drawing buffer and the
- * passes follow, so unlike the preset row this one rebuilds no graph at all
- * and can be swept while looking at the frame.
+ * It is applied LIVE — the scene pass resizes its target on the next render,
+ * so unlike the preset row this one rebuilds no graph at all and can be swept
+ * while looking at the frame.
  */
 export const RESOLUTION_LABELS = ['100%', '85%', '75%', '65%', '50%'] as const
 

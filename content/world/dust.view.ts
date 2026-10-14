@@ -565,7 +565,10 @@ export function makeDust(view: View): Dust {
         (wind.z = foldAxis(wind.z, BOX.z)),
       )
       v.renderer.getDrawingBufferSize(buf)
-      uPx.value = buf.y / (2 * Math.tan((v.camera.fov * Math.PI) / 360))
+      // The motes draw in the SCENE pass, which may be smaller than the buffer
+      // (the Resolution row shrinks the world, never the UI's canvas).
+      const scene = v.scenePass?.getResolutionScale?.() ?? 1
+      uPx.value = (buf.y * scene) / (2 * Math.tan((v.camera.fov * Math.PI) / 360))
     },
     setFall(speed: number, grow: number): void {
       uFallGrow.value = grow
