@@ -68,7 +68,18 @@ const EASE = 0.28
  * the knob and 5-8.5 is the honest range; below 5 it stops being a survey
  * view and duplicates SHOULDER. Wants eyes.
  */
-export const FRAMINGS = [0, 3.2, 8.5] as const
+export const FRAMINGS = [3.2, 8.5] as const
+
+/**
+ * NO FIRST PERSON, by order. The orbit snaps to first person below 1 m, and
+ * every way in was an accident on a phone: the VIEW double-tap on the look
+ * pad cycled SHOULDER → WIDE → FIRST PERSON, so a stray double-tap while
+ * looking around dropped the player into their own head with no visible way
+ * out. First person is gone from {@link FRAMINGS}, and the wheel / `-` `=`
+ * keys stop here instead of snapping through to distance 0. Metres at body
+ * scale 1 — just past the orbit's own 1 m snap, so it can never round into it.
+ */
+const MIN_ZOOM = 1.2
 
 export class MenuCameraRig implements CameraRig {
   /** The play camera this wraps — the game's shot book behind the brain
@@ -78,9 +89,7 @@ export class MenuCameraRig implements CameraRig {
   private scale = 1
   /** Set by the menu shell: 1 while HOME is showing, 0 otherwise. */
   target = 0
-  /** Which of {@link FRAMINGS} the framing button last asked for. Starts at 0
-   *  because the orbit starts at first person, so the first press steps to the
-   *  shoulder rather than appearing to do nothing. */
+  /** Which of {@link FRAMINGS} the framing button last asked for. */
   private framing = 0
 
   /**
@@ -100,7 +109,7 @@ export class MenuCameraRig implements CameraRig {
    * for — just past `FRAME_NEAR`, pawn low-left of the crosshair — so opening
    * there is opening on the camera the rest of the system was tuned against.
    *
-   * First person is one scroll (or one framing press) away and loses nothing.
+   * There is no first person any more (see MIN_ZOOM).
    *
    * Stepping the same `framing` index rather than poking a distance keeps one
    * definition of what the framings ARE: the next press steps to WIDE from
@@ -108,8 +117,8 @@ export class MenuCameraRig implements CameraRig {
    */
   constructor(inner: CameraRig = new DefaultCameraRig()) {
     this.inner = inner
-    this.framing = 1
-    this.zoomTo(FRAMINGS[1]!)
+    this.framing = 0
+    this.zoomTo(FRAMINGS[0]!)
   }
 
   update(camera: THREE.PerspectiveCamera, frame: CameraFrame): CameraUpdate {
@@ -156,13 +165,17 @@ export class MenuCameraRig implements CameraRig {
     // Only in play. The wheel belongs to the menu while it is open.
     if (this.target !== 0) return
     this.inner.zoom?.(dir)
+    // The orbit snaps to first person below 1 m (MIN_ZOOM). Pull it back out
+    // the same call, before a frame can ease toward distance 0.
+    const t = this.inner.debug?.()['target']
+    if (typeof t === 'number' && t < MIN_ZOOM * this.scale) this.inner.zoomTo?.(MIN_ZOOM)
     // The wheel has moved the orbit somewhere the ring does not know about, so
-    // the index is now a lie. Re-seeding it to FIRST means the next framing
-    // press lands on SHOULDER — "put me back on the standard play camera" —
+    // the index is now a lie. Re-seeding it to the LAST means the next framing
+    // press wraps to SHOULDER — "put me back on the standard play camera" —
     // instead of stepping to whichever entry happens to be next and looking
     // like the button did nothing. Costs one line and deletes the only
     // confusing interaction between the two devices.
-    this.framing = 0
+    this.framing = FRAMINGS.length - 1
   }
 
   zoomTo(dist: number): void {

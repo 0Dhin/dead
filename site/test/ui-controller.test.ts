@@ -202,12 +202,11 @@ describe('a pad can reach both ends of the camera', () => {
    *  stock rig's orbit, which needs no renderer to accept a distance. */
   const rig = (): MenuCameraRig => new MenuCameraRig()
 
-  it('offers a first-person and a see-your-character framing', () => {
-    // The player's actual request, as a property rather than as three numbers:
-    // one framing must be first person, and one must be far enough back to
-    // hold a whole body. A ring of three shoulder distances would pass every
-    // other test in this file and answer neither.
-    expect(FRAMINGS, 'no first-person framing').toContain(0)
+  it('offers NO first-person framing, and a see-your-character one', () => {
+    // First person was removed by order: a stray look double-tap on a phone
+    // cycled into it and the player was stuck in their own head. One framing
+    // must still be far enough back to hold a whole body.
+    expect(Math.min(...FRAMINGS), 'a first-person framing is back').toBeGreaterThan(1)
     expect(Math.max(...FRAMINGS), 'nothing far enough to see the pawn').toBeGreaterThanOrEqual(6)
   })
 
@@ -220,7 +219,7 @@ describe('a pad can reach both ends of the camera', () => {
     // a state a phone could not leave at all) and is now the opening framing
     // everywhere. Observed through the ring rather than a private field:
     // opening at SHOULDER means the first press steps to WIDE.
-    expect(rig().cycleFraming(), 'desktop did not open at the shoulder').toBe(FRAMINGS[2])
+    expect(rig().cycleFraming(), 'desktop did not open at the shoulder').toBe(FRAMINGS[1])
 
     // …and the handheld case it was first written for has not regressed.
     const saved = new Map<string, PropertyDescriptor | undefined>()
@@ -232,7 +231,7 @@ describe('a pad can reach both ends of the camera', () => {
     stub('window', { ontouchstart: null })
     stub('navigator', { maxTouchPoints: 5 })
     try {
-      expect(rig().cycleFraming(), 'a handheld did not open at the shoulder').toBe(FRAMINGS[2])
+      expect(rig().cycleFraming(), 'a handheld did not open at the shoulder').toBe(FRAMINGS[1])
     } finally {
       for (const [name, desc] of saved) {
         if (desc) Object.defineProperty(globalThis, name, desc)
@@ -268,7 +267,14 @@ describe('a pad can reach both ends of the camera', () => {
     r.cycleFraming()
     r.cycleFraming() // deep in the ring
     r.zoom(1) // …then the wheel takes over
-    expect(r.cycleFraming(), 'a post-wheel press must land on the play camera').toBe(FRAMINGS[1])
+    expect(r.cycleFraming(), 'a post-wheel press must land on the play camera').toBe(FRAMINGS[0])
+  })
+
+  it('never lets the wheel zoom into first person', () => {
+    const r = rig()
+    for (let i = 0; i < 30; i++) r.zoom(-1)
+    const t = r.debug()['target'] as number
+    expect(t, 'the wheel reached first person').toBeGreaterThan(1)
   })
 
   it('does not move the play camera while the character portrait is up', () => {
