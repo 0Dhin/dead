@@ -939,6 +939,23 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         // the solo world's bodies to the match's. Body ids are deterministic
         // per entity, so the old ones must leave before the new ones arrive.
         for (const rec of solo.bodies.values()) pools.remove(rec)
+        pools.forgetWorld()
+        // …and EVERY id-keyed render system, the studio's stage.reset() list
+        // plus the rest. Their sweeps drop only ids that VANISH, and the match
+        // reuses the solo world's ids, so without this the rig kept posing
+        // the solo world's frozen entities — no gun hold, no flight pose, no
+        // jetpack thrust on whichever bodies shared an id (2026-10-16 report).
+        rig.reset()
+        avatars.reset()
+        models.reset()
+        emitters.reset()
+        audio.reset()
+        lamps.reset()
+        speedLines.reset()
+        deadSeen.clear()
+        poolQueue.length = 0
+        shotSeqSeen.clear()
+        preGlide.clear()
         wirePools(w)
       }
       for (let attempt = 0; attempt < 4 && s === null && refused === null; attempt++) {

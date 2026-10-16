@@ -128,6 +128,8 @@ export class ModelSync {
   private readonly holderOf = new Map<number, { wearer: EntityInst; slot: string }>()
   private instances = new Map<number, ModelInst>()
   private pending = new Set<number>()
+  /** Bumped by `reset()` — see `AvatarSync.gen`. */
+  private gen = 0
   private cache = new Map<string, Promise<GLTFLike>>()
   private loader: Loader | null = null
   private loaderPromise: Promise<Loader> | null = null
@@ -363,6 +365,7 @@ export class ModelSync {
   }
 
   private async bind(world: SimWorld, ent: EntityInst, model: ModelSkin): Promise<void> {
+    const gen = this.gen
     let gltf: GLTFLike
     try {
       // A procedural skin is built from the params; a file is loaded once
@@ -375,6 +378,8 @@ export class ModelSync {
       this.pending.delete(ent.id)
       return
     }
+    // A reset (the world was replaced) while the asset streamed in.
+    if (gen !== this.gen) return
     // The entity may have despawned while the asset streamed in.
     if (!world.entities.has(ent.id)) {
       this.pending.delete(ent.id)
@@ -525,6 +530,19 @@ export class ModelSync {
    * subject's mesh stays parented to the scene, drawn over the next one.
    * `PhysDebug.dispose` exists for the same reason and was added the same way.
    */
+  /**
+   * The WORLD was replaced (joinMatch). Every binding goes: ids carry over
+   * between worlds and name different things, so a sweep that only drops
+   * MISSING ids would keep the old world's skins on whatever reuses them.
+   * Unlike `dispose()` the load cache and the batches stay — same scene.
+   */
+  reset(): void {
+    for (const [id, inst] of this.instances) this.drop(id, inst)
+    this.instances.clear()
+    this.pending.clear()
+    this.gen++
+  }
+
   dispose(): void {
     for (const [id, inst] of this.instances) this.drop(id, inst)
     this.pending.clear()

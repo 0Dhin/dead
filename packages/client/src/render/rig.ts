@@ -702,9 +702,15 @@ export class RigRenderer {
     }
     if (this.debugPairing) this.debugReport(world)
     for (const [id, inst] of this.instances) {
-      if (!world.entities.has(id)) {
+      // IDENTITY, not presence: a replaced world (joinMatch) reuses ids, and
+      // an instance still holding the old world's entity poses its frozen
+      // anim words forever — no gun hold, no flight. A reused id is set up
+      // again from the new entity this same frame.
+      const now = world.entities.get(id)
+      if (now !== inst.ent) {
         this.drop(inst)
         this.instances.delete(id)
+        if (now && this.rigOf(now)) this.add(now)
       }
     }
     // Animated rigs FIRST, static skins second: a worn item's socket reads its

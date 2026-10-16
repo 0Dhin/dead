@@ -1522,6 +1522,9 @@ export function bindCore(
 export class AvatarSync {
   private instances = new Map<number, AvatarInst>()
   private pending = new Set<number>()
+  /** Bumped by `reset()`: a load still in flight from the world before it
+   *  lands in a world whose ids it no longer names (joinMatch, the studio). */
+  private gen = 0
 
   /**
    * Bind skins even when the player has chosen Prims.
@@ -1626,6 +1629,7 @@ export class AvatarSync {
     }
     this.instances.clear()
     this.pending.clear()
+    this.gen++
   }
 
   debugVrm(entityId: number): VrmLike | null {
@@ -1905,6 +1909,7 @@ export class AvatarSync {
   }
 
   private async bind(world: SimWorld, ent: EntityInst, skin: AvatarSkin): Promise<void> {
+    const gen = this.gen
     let vrm: VrmLike
     try {
       vrm = await this.loader(skin.src)
@@ -1924,6 +1929,8 @@ export class AvatarSync {
     // Despawned mid-load — or the switch went off while this was in flight.
     // Both are the same answer (drop it, clear the reserve) and both must be
     // checked AFTER the await, which is the lifecycle every binder here keeps.
+    // A reset in between means `world` is not the world any more at all.
+    if (gen !== this.gen) return
     if (!world.entities.has(ent.id) || !(this.forceAvatars || avatarsEnabled())) {
       this.pending.delete(ent.id)
       return

@@ -133,6 +133,18 @@ export class AudioSync {
   }
 
   /** Autoplay policy: call from a user-gesture handler once. */
+  /**
+   * The WORLD was replaced (joinMatch): drop everything. Entity ids carry
+   * over between worlds and name different things, so the per-frame sweep —
+   * which only drops MISSING ids — would keep the old world's state on
+   * whatever reuses them.
+   * A bind still loading sees its array orphaned and adds nothing.
+   */
+  reset(): void {
+    for (const insts of this.instances.values()) for (const i of insts) i.sound.stop()
+    this.instances.clear()
+  }
+
   resume(): void {
     const ctx = this.listener.context
     if (ctx.state === 'suspended') void ctx.resume()
@@ -203,6 +215,7 @@ export class AudioSync {
       const bufs = loaded.filter((b): b is AudioBuffer => b !== null)
       const buf = bufs[0]
       if (!buf || !world.entities.has(ent.id)) continue
+      if (this.instances.get(ent.id) !== insts) return // reset() while loading
       // Deliberately NOT scene.add'd — see the emitters-outside-the-graph
       // block at the top. The holder is a detached root `emitterTick`
       // composes by hand; the sound's own local transform never changes.

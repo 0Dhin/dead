@@ -223,6 +223,17 @@ export class LampSync {
     this.beams.delete(entId)
   }
 
+  /**
+   * The WORLD was replaced (joinMatch): drop everything. Entity ids carry
+   * over between worlds and name different things, so the per-frame sweep —
+   * which only drops MISSING ids — would keep the old world's state on
+   * whatever reuses them.
+   */
+  reset(): void {
+    this.dispose()
+    this.lit.clear()
+  }
+
   /** Release every live beam (scene teardown — the studio boots new stages). */
   dispose(): void {
     for (const id of [...this.beams.keys()]) this.dropBeams(id)

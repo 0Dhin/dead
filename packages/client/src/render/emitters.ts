@@ -216,6 +216,17 @@ export class EmitterSync {
 
   /** Seconds of rendered time, for `gutter`. */
   private t = 0
+
+  /**
+   * The WORLD was replaced (joinMatch): drop everything. Entity ids carry
+   * over between worlds and name different things, so the per-frame sweep —
+   * which only drops MISSING ids — would keep the old world's state on
+   * whatever reuses them.
+   */
+  reset(): void {
+    for (const insts of this.instances.values()) for (const i of insts) this.dispose(i)
+    this.instances.clear()
+  }
   /**
    * The frame's already-computed drawn bones for an entity, when a rig is
    * around to share them (`RigRenderer.boneWorldOf` — the app wires it).
