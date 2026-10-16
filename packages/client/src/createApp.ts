@@ -926,21 +926,34 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       // A few tries over ~5 s: a cold match is a Durable Object boot plus a
       // ~190 kB welcome, and a phone's first socket on cellular can miss. A
       // refusal (full, or a different build) is final and is not retried.
+      // A FRESH world, exactly as a match booted by URL gets — NOT the solo
+      // world re-pointed at the hub. Measured on a real hub with one movement
+      // script: a fresh world took 0 prediction corrections; the adopted solo
+      // world took 13 unstepped and 42 after two seconds of solo play — the
+      // "movement glitching all over the place" report. The solo world
+      // carries LocalAuthority's configuration and per-run state, and the
+      // replica must start as a replica.
+      const solo = world
+      const takeOver = (w: SimWorld): void => {
+        // At the welcome, before its import: hand the render pools over from
+        // the solo world's bodies to the match's. Body ids are deterministic
+        // per entity, so the old ones must leave before the new ones arrive.
+        for (const rec of solo.bodies.values()) pools.remove(rec)
+        wirePools(w)
+      }
       for (let attempt = 0; attempt < 4 && s === null && refused === null; attempt++) {
         if (attempt > 0) await new Promise((r) => setTimeout(r, 1500))
-        s = await connectOnline(url, registry, { lagMs: 0, jitterMs: 0, lossPct: 0 }, wirePools, pawnOpts?.spawnParams, opts.worldHash, {
+        s = await connectOnline(url, registry, { lagMs: 0, jitterMs: 0, lossPct: 0 }, takeOver, pawnOpts?.spawnParams, opts.worldHash, {
           onRefused: (reason) => {
             refused = reason
             onRefused?.(reason)
           },
-          // INTO the running world: the welcome's snapshot replaces the solo
-          // one in place. Nothing is touched unless the welcome arrives.
-          world,
         })
       }
       if (s === null) throw new Error(refused ?? 'match server unreachable')
-      // The welcome has already been imported over `world` (same object);
-      // from the next frame the hub owns it.
+      // From the next frame the hub owns the world. The solo one is NOT
+      // disposed here: render systems may still hold a body of it for a
+      // frame, and touching a freed wasm world throws every frame after.
       online = s
       auth = new RemoteAuthority(s)
       world = auth.world

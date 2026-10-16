@@ -130,15 +130,6 @@ export async function connectOnline(
      * like the same problem.
      */
     onRefused?: (reason: string) => void
-    /**
-     * Join INTO this world instead of making one: the running solo world is
-     * re-pointed at the hub and the welcome's snapshot imported over it
-     * (SimWorld.importState announces every removal, so the render pools stay
-     * coherent). It is how a title screen enters a match without a reload —
-     * and a reload is what costs a phone its fullscreen and landscape lock.
-     * Untouched unless the welcome arrives.
-     */
-    world?: SimWorld
   } = {},
 ): Promise<OnlineGame | null> {
   // 10 s, not 2.5: a phone on cellular opening a cold match (a Durable Object
@@ -152,7 +143,10 @@ export async function connectOnline(
   // policy, not a world default — solo has no puppets and raw-world tests
   // want exact playback. Feel-gated like every lead: watch it live
   // (docs/RULES.md C2) and set 0 here to A/B it away.
-  const world = opts.world ?? (await SimWorld.create({ registry, puppetLead: PUPPET_LEAD_TICKS }))
+  // ALWAYS a fresh replica. Re-pointing a running solo world at the hub was
+  // tried (2026-10-16) and measured: 13–42 prediction corrections per ten
+  // seconds of movement against 0 for a fresh world — see createApp joinMatch.
+  const world = await SimWorld.create({ registry, puppetLead: PUPPET_LEAD_TICKS })
 
   return new Promise((resolve) => {
     let ws: WebSocket
@@ -215,13 +209,8 @@ export async function connectOnline(
         onLocalRagdoll: (opts) => sendReliable({ t: 'reqRagdoll', ...opts }),
         onLocalHitRequest: (req) => sendReliable({ t: 'reqHit', ...req }),
         onLocalDetach: (id, joint) => sendReliable({ t: 'reqDetach', id, joint }),
-        // An adopted solo world arrives with LocalAuthority's settings: a held
-        // script's spawns went through ITS sequencer, and it had no puppet
-        // lead. A replica routes neither locally.
-        ...(opts.world ? { puppetLead: PUPPET_LEAD_TICKS, onHeldScriptSpawn: undefined, onHeldScriptDespawn: undefined } : {}),
       })
-      // An adopted world is already wired to the render pools.
-      if (!opts.world) onWorldReady(world)
+      onWorldReady(world)
       world.importState(msg.state)
       const driver = new NetDriver(world)
       driver.clockTick = msg.clockTick
