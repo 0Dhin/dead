@@ -406,6 +406,8 @@ export async function connectOnline(
         if (target - world.tick > TICK_RATE / 2) stepToward(target)
       }
 
+      /** Last anim word sent per held entity — `heldAnim` goes out on change. */
+      const heldAnimSent = new Map<number, number>()
       driver.onPostStep = (tick) => {
         // Record this tick's predicted poses — the pawn AND everything this
         // replica holds (the driven vehicle!) — THEN drain due snapshots: a
@@ -416,6 +418,19 @@ export async function connectOnline(
           if (ent.id !== msg.pawnId && world.effectiveHolder(ent) === msg.clientId) heldIds.push(ent.id)
         }
         predictor.recordHeld(world, heldIds)
+        // The held items' anim lane, up to the hub on change (protocol v12,
+        // `heldAnim`): our replica is the only one running their scripts.
+        for (const id of heldIds) {
+          const ent = world.entities.get(id)
+          if (!ent || ent.possessedBy !== null) continue
+          const key = ent.animFlags + ent.animAction * 0x10000 + ent.animActionSeq * 0x1000000
+          if (heldAnimSent.get(id) === key) continue
+          heldAnimSent.set(id, key)
+          sendReliable({ t: 'heldAnim', id, flags: ent.animFlags, action: ent.animAction, actionSeq: ent.animActionSeq })
+        }
+        if (heldAnimSent.size > heldIds.length) {
+          for (const id of heldAnimSent.keys()) if (!heldIds.includes(id)) heldAnimSent.delete(id)
+        }
         for (const pkt of jitter.drain(tick)) {
           for (const e of pkt.entities) {
             if (e.entityId === msg.pawnId) {
@@ -495,6 +510,7 @@ export async function connectOnline(
         predictor = new Predictor()
         burstTainted = true // the rejoin fast-forward is not a network signal
         resyncPending = false
+        heldAnimSent.clear() // re-announce what we hold to the hub's fresh view
       }
 
       const handleData = (data: string | ArrayBuffer): void => {

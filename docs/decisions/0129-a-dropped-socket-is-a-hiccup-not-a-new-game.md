@@ -94,3 +94,24 @@ runtime world joints. Measured after 10 s of play: 360 kB in 26 ms. A fresh
 replica rebuilt all 698 entities and 1,791 bodies at zero position error. A
 real late join against the node hub took 550 ms. Saves keep the full
 snapshot. `site/test/match-wire.test.ts` pins the late welcome under 1 MB.
+
+## Addendum: a teammate's gun was frozen
+
+Reported: "when shooting guns he doesn't even point out the gun and hold
+correctly". The rig was always built to pose a REMOTE gun off the gun's own
+replicated lane: the POINT / RELOAD / LIGHT flags, the swing and stance
+flags, and the fire action's sequence that drives remote recoil, muzzle flash
+and tracer. But a held gun's script runs only on its holder, and since the v4
+authoritative hub ignores client streams, that lane never left the holder's
+phone. Measured: the hub's rifle stayed at flags 0, seq 0 through aim, fire,
+hip-fire and reload.
+
+`heldAnim` (client → hub, on change) carries a held, unpossessed entity's
+flags, action and sequence. The hub checks `authHolder`, stamps its copy,
+wakes the bodies so the change rides the next snapshot, and the ordinary
+stream does the rest. `site/test/held-anim-online.test.ts` pins B seeing A's
+point, shots and reload.
+
+Movement was measured the same way (walk, sprint, jump, land, crouch, idle):
+B sees the hub's identical state/flag sequence, 0.14–0.2 m behind while moving
+and exact at rest.

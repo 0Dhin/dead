@@ -35,6 +35,7 @@ export class Mirror {
   clockTick = 0
   /** Undelivered snapshots, applied as the mirror's sim reaches their tick. */
   pending: StatePacket[] = []
+  private heldAnimSent = new Map<number, number>()
   /** Server error messages, incl. a hello refusal (welcomed stays false). */
   errors: string[] = []
   welcomed = false
@@ -128,6 +129,14 @@ export class Mirror {
       this.sendRaw({ t: 'input', tick: this.world.tick + 1, frame: this.input })
       this.driver.clockTick = this.world.tick + 1
       this.driver.tryStep(1)
+      // The held items' anim lane, as the real session sends it (v12).
+      for (const ent of this.world.entities.values()) {
+        if (ent.possessedBy !== null || this.world.effectiveHolder(ent) !== this.clientId) continue
+        const key = ent.animFlags + ent.animAction * 0x10000 + ent.animActionSeq * 0x1000000
+        if (this.heldAnimSent.get(ent.id) === key) continue
+        this.heldAnimSent.set(ent.id, key)
+        this.sendRaw({ t: 'heldAnim', id: ent.id, flags: ent.animFlags, action: ent.animAction, actionSeq: ent.animActionSeq })
+      }
       if (this.applySnapshots) {
         const due = this.pending.filter((p) => p.tick <= this.world.tick)
         this.pending = this.pending.filter((p) => p.tick > this.world.tick)

@@ -149,6 +149,17 @@ export type ClientMsg =
    *  sampled the frame; the hub applies each client's freshest frame every
    *  substep (latest-wins — a lost frame just holds the previous one). */
   | { t: 'input'; tick: number; frame: InputFrame }
+  /**
+   * THE HELD ITEM'S RENDER INTENT (v12). A held entity's script runs only on
+   * its holder — the hub never runs it — so the anim lane a held GUN writes
+   * (the POINT / RELOAD / LIGHT flags, the fire one-shot's sequence) existed
+   * on one phone and nowhere else, and every other player saw a gun that
+   * never pointed, never reloaded and never fired. The holder sends it on
+   * change; the hub checks the hold, stamps its copy, and the ordinary state
+   * stream carries it to everyone. Render-only, never hashed — the same
+   * standing as every other anim field.
+   */
+  | { t: 'heldAnim'; id: number; flags: number; action: number; actionSeq: number }
   | { t: 'reqSpawn'; def: string; pos: V3; rot: Q4; params?: SpawnParams }
   | { t: 'reqDespawn'; id: number }
   /** Optimistic local take (interaction ownership): the client predicts the

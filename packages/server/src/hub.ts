@@ -1230,6 +1230,19 @@ export async function createHub(config: HubConfig): Promise<Hub> {
         scheduleAndBroadcast({ t: 'defineDef', name: `prefab_${nextDefId++}`, data: res.data })
         break
       }
+      case 'heldAnim': {
+        // Only what this client really holds, and never a possessed body —
+        // the hub runs those scripts itself and owns their anim lane.
+        const ent = world.entities.get(msg.id)
+        if (!ent || ent.authHolder !== c.id || ent.possessedBy !== null) break
+        ent.animFlags = msg.flags & 0xffff
+        ent.animAction = msg.action & 0xff
+        ent.animActionSeq = msg.actionSeq & 0xff
+        // A wielded gun held still can be asleep, and an asleep entity is not
+        // streamed — wake it so THIS change rides the next snapshot.
+        for (const bodyId of ent.partIds.values()) world.bodies.get(bodyId)?.rb.wakeUp()
+        break
+      }
       case 'bye':
         // Graceful pagehide: seats vacate, holds rest, the pawn despawns
         // NOW — no ghost until the timeout sweep.
