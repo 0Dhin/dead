@@ -63,7 +63,8 @@ describe('anim intent channel', () => {
     const expectedBytes =
       9 +
       pkt.entities.reduce(
-        (s, x) => s + 15 + (x.parts.length === 1 ? 1 + 14 : x.parts.length * 52),
+        // 17 since protocol 12: the u16 `first` (where the part list starts).
+        (s, x) => s + 17 + (x.parts.length === 1 ? 1 + 14 : x.parts.length * 52),
         0,
       )
     expect(bytes.length).toBe(expectedBytes)

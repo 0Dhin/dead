@@ -80,12 +80,21 @@ export function currentCode(): string | null {
  *   into the site would stop being copyable (P2). A site that leaves it null
  *   simply gets a count without a denominator.
  */
-export function multiplayerTab(players: () => number | null, maxPlayers: () => number | null): TabModel {
+export function multiplayerTab(
+  players: () => number | null,
+  maxPlayers: () => number | null,
+  /** Host IN PLACE (protocol v12) — a reload costs a phone its fullscreen
+   *  and landscape lock. Absent = the old reload into a fresh code. */
+  host?: () => Promise<void>,
+): TabModel {
   // Sticky for the life of the tab, which is the whole design: the clipboard
   // write is the only thing on this page whose success the player cannot
   // otherwise see, and a hint that faded after a second would be a hint you
   // miss. Nothing clears it because leaving the match reloads the page.
   let copied: 'yes' | 'no' | null = null
+  // The in-place host's state, shown on its row: a join takes a second or
+  // two, and a failed one must say so rather than look like a dead button.
+  let hosting: 'busy' | string | null = null
 
   const copy = (code: string): void => {
     // `navigator.clipboard` needs a secure context and can be refused. Rather
@@ -112,8 +121,23 @@ export function multiplayerTab(players: () => number | null, maxPlayers: () => n
           {
             kind: 'action',
             label: 'Host a match',
-            hint: cap === null ? undefined : `up to ${cap} players`,
-            run: () => location.assign(matchLink(mintCode())),
+            hint:
+              hosting === 'busy'
+                ? 'joining…'
+                : hosting !== null
+                  ? hosting
+                  : cap === null
+                    ? undefined
+                    : `up to ${cap} players`,
+            run: () => {
+              if (!host) return location.assign(matchLink(mintCode()))
+              if (hosting === 'busy') return
+              hosting = 'busy'
+              host().then(
+                () => (hosting = null),
+                (err: unknown) => (hosting = `couldn't join — ${err instanceof Error ? err.message : String(err)}`.slice(0, 48)),
+              )
+            },
           },
           { kind: 'note', text: 'To join somebody else, open the link they send you.' },
         ]

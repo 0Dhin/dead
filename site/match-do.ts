@@ -47,11 +47,17 @@ const PUMP_MS = 4
  *  how we find out, from production logs, which clock we actually got. */
 const CLOCK_PROBE_PUMPS = 250
 
+/** ms an emptied match is kept alive for a resuming player: the hub's 40 s
+ *  RESUME_GRACE_MS plus a margin, and still under a DO's ~70 s idle eviction. */
+const MATCH_HOLD_MS = 45_000
+
 export class MatchDO extends DurableObject<Env> {
   private hub: Hub | null = null
   private booting: Promise<Hub> | null = null
   private readonly conns = new Map<WebSocket, HubConnection>()
   private loop: ReturnType<typeof setInterval> | null = null
+  /** The emptied match's pending end — see `drop`. */
+  private endTimer: ReturnType<typeof setTimeout> | null = null
 
   /** The clock handed to `hub.pump` — monotonic, ours, and not necessarily
    *  the wall clock. See `pump()`. */
@@ -96,6 +102,9 @@ export class MatchDO extends DurableObject<Env> {
     // round trip. (The socket a refused player opens is still closed by the
     // hub, with the reason, which the client now shows.)
 
+    // Somebody came back (or arrived) inside the hold: the match stays.
+    if (this.endTimer !== null) clearTimeout(this.endTimer)
+    this.endTimer = null
     const hub = await this.ensureHub()
     const pair = new WebSocketPair()
     const client = pair[0]
@@ -172,7 +181,19 @@ export class MatchDO extends DurableObject<Env> {
     // (~1.5¢ per match-hour at six; an empty code is free). It is also the
     // "every match is fresh" rule in code: the world goes with the last
     // player, so returning to the same code later starts a new one.
-    if (this.conns.size === 0) this.endMatch()
+    //
+    // …BUT NOT ON THE SPOT (protocol v12). A phone that locks its screen or
+    // hops Wi-Fi to cellular drops its socket and comes back seconds later
+    // with a resume token; if it was the only one here, ending at once threw
+    // away the world it was coming back to. The hub holds an away player's
+    // seat for its grace window, so the match is held just past it.
+    if (this.conns.size === 0) {
+      if (this.endTimer !== null) clearTimeout(this.endTimer)
+      this.endTimer = setTimeout(() => {
+        this.endTimer = null
+        if (this.conns.size === 0) this.endMatch()
+      }, MATCH_HOLD_MS)
+    }
   }
 
   private ensureHub(): Promise<Hub> {

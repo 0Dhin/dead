@@ -2343,9 +2343,22 @@ export class SimWorld {
     // remote whose rig owns its pose completely, which is the pre-tone
     // behaviour and the safe way to degrade.
     animTone = UNIT_LANES_FULL,
+    /** Index of the part `parts[0]` is (v12 `first`): the ones in front are
+     *  fixed, so they are re-stated from this replica's own copy and the rest
+     *  of this method keeps its positional contract untouched. */
+    first = 0,
   ): void {
     const ent = this.entities.get(entityId)
     if (!ent) return
+    if (first > 0) {
+      const lead: typeof parts = []
+      for (const bodyId of ent.partIds.values()) {
+        if (lead.length >= first) break
+        const rec = this.bodies.get(bodyId)!
+        lead.push({ pos: [...rec.currPos], rot: [...rec.currRot], linvel: [0, 0, 0], angvel: [0, 0, 0] })
+      }
+      parts = lead.concat(parts)
+    }
     // A worn item is fully derived (the gear pin pass) — drop any stream for
     // it, exactly like a seated rider's (a stale stream fights the pin).
     if (this.wornBy.has(entityId)) return
@@ -2609,8 +2622,21 @@ export class SimWorld {
       }
       if (held >= POSE_TRIM_HOLD) keep = Math.min(keep, Math.max(1, ent.def.poseTail))
     }
+    // FIXED PARTS ARE NEVER NEWS (v12). A fixed body cannot move, so the
+    // receiver's copy is already the truth — the reason a wholly-fixed entity
+    // returns null above. But the trims only ever cut the TAIL, and a fixed
+    // body's `still` never counts (the step loop skips it), so one moving part
+    // late in the list dragged every fixed part in front of it onto the wire:
+    // the warehouse's two ceiling fans (parts 133–146) shipped its 133 walls,
+    // floors and shelves at 20 Hz to every client — ~180 kB/s of an empty
+    // match's 210. Fixed parts now count as settled at the tail, and a leading
+    // run of them is skipped, with `first` saying where the list starts.
+    // `full` (the interest corrective) still sends everything.
+    if (!full) while (keep > 1 && recs[keep - 1].fixed) keep--
+    let first = 0
+    if (!full) while (first < keep - 1 && recs[first].fixed) first++
     const parts: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }> = []
-    for (let i = 0; i < keep; i++) {
+    for (let i = first; i < keep; i++) {
       const rec = recs[i]
       const t = rec.rb.translation()
       const q = rec.rb.rotation()
@@ -2636,6 +2662,7 @@ export class SimWorld {
       actionSeq: ent.animActionSeq,
       aimPitch: ent.aimPitch,
       tone: ent.animTone,
+      ...(first > 0 ? { first } : {}),
       parts,
     }
   }

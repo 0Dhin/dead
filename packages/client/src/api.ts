@@ -546,6 +546,15 @@ export interface SchizoApp {
    */
   seed(fn: (s: SpawnSubmitter) => void): boolean
   /**
+   * Move this running SOLO game into the match at `url` (a hub WebSocket)
+   * WITHOUT a reload: the hub's welcome is imported over the live world and
+   * the Authority swaps underneath, so the canvas, the GPU pipelines and —
+   * on a phone — the fullscreen and landscape lock all survive. Resolves once
+   * the hub owns the world; rejects with the hub's refusal or "unreachable",
+   * leaving the solo world exactly as it was. A no-op in a match already.
+   */
+  joinMatch(url: string, onRefused?: (reason: string) => void): Promise<void>
+  /**
    * Compile every pipeline the world can need, now, so no later frame has to
    * (ADR 0124, `render/warm.ts` for why).
    *

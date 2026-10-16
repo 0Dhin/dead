@@ -43,7 +43,6 @@ import {
 import { isHandheld, type ActionMap, type DeviceKind } from '@schizo/client'
 import type { ModeId } from '../../modes/kit'
 import type { AccountHandle } from '../menu/account.view'
-import { matchLink, mintCode } from '../menu/multiplayer.view'
 import { GROUND, INK, INK_DIM, INK_FAINT, SPACE, TRACK, TYPE, font } from '../tokens.view'
 import { label, menuItem, promptStrip, rule, row as rowChrome, value, wordmark } from '../paint/chrome.view'
 import { HUD_BOW, PITCH_BOTTOM, YAW_LEFT, YAW_RIGHT } from '../layout/hud.view'
@@ -104,6 +103,12 @@ export interface TitleOpts {
   readonly onPlay: (mode: ModeId) => Promise<void>
   /** The frame the title is gone: the camera's cue to hand the look back. */
   readonly onEnter: () => void
+  /**
+   * Host a match and join it IN PLACE (no reload). Resolves when the hub owns
+   * the world — the title then leaves exactly as it does after a mode — and
+   * rejects with a reason the Multiplayer row shows. Absent = no row.
+   */
+  readonly onMultiplayer?: () => Promise<void>
 }
 
 /** What the HUD supplies: the surface, the shell, and the facts it holds. */
@@ -167,7 +172,9 @@ export class TitleScreen {
   /** The pick's promise has settled (either way). */
   private ready = false
   private warmed = false
-  private loadingMode: TitleMode | null = null
+  private loadingLabel = ''
+  /** Why the last Multiplayer pick failed, shown on its row until retried. */
+  private joinFailed: string | null = null
   private rev = 1
 
   constructor(
@@ -285,18 +292,17 @@ export class TitleScreen {
       selected: m.id === remembered,
       run: () => this.start(m),
     }))
-    if (this.host.multiplayer()) {
+    const join = this.opts.onMultiplayer
+    if (this.host.multiplayer() && join) {
       out.push({
         label: MULTIPLAYER_LABEL,
-        hint: MULTIPLAYER_BLURB,
-        // Hosting mints a code and reloads into it — the Multiplayer tab's own
-        // "Host a match", from the title. `enterDisplayNow` is not needed: the
-        // reload loses fullscreen anyway, and the match tab re-arms it on its
-        // first touch (site/display.ts).
-        run: () => {
-          playUi('ok')
-          location.assign(matchLink(mintCode()))
-        },
+        // A failed join says why, here, on the row you would press to retry.
+        hint: this.joinFailed ?? MULTIPLAYER_BLURB,
+        // Hosting a match IN PLACE, through the same loading beat as a mode:
+        // the site joins the running world to a fresh match and the title
+        // leaves when the hub owns it. Never a reload — a reload drops a
+        // phone out of fullscreen and back to portrait (the reported bug).
+        run: () => this.begin(MULTIPLAYER_LABEL, join, false),
       })
     }
     out.push({
@@ -330,22 +336,43 @@ export class TitleScreen {
   }
 
   private start(m: TitleMode): void {
+    this.begin(m.label, () => this.opts.onPlay(m.id), true)
+  }
+
+  /**
+   * The loading beat, for whatever the pick has to do. `enterOnFail`: a mode
+   * that failed to warm a skin is still a world (see `TitleOpts.onPlay`); a
+   * match that could not be joined is not, so that one comes back to the
+   * list with the reason on its row.
+   */
+  private begin(label: string, work: () => Promise<void>, enterOnFail: boolean): void {
     if (this.phase !== 'play') return
     this.phase = 'loading'
-    this.loadingMode = m
+    this.loadingLabel = label
+    this.joinFailed = null
     this.loadT = 0
     this.ready = false
     this.focusId = null
     this.bump()
     playUi('ok')
-    // Settled either way — see `TitleOpts.onPlay`.
-    void this.opts.onPlay(m.id).then(
+    // Called synchronously, inside the gesture: the site's first act may be a
+    // fullscreen request, which only a gesture may make.
+    void work().then(
       () => {
         this.ready = true
       },
       (err: unknown) => {
-        console.error('[title] play failed to prepare — entering anyway:', err)
-        this.ready = true
+        if (enterOnFail) {
+          console.error('[title] play failed to prepare — entering anyway:', err)
+          this.ready = true
+          return
+        }
+        console.error(`[title] ${label} failed:`, err)
+        const why = err instanceof Error ? err.message : String(err)
+        this.joinFailed = `couldn't join — ${why.slice(0, 40)}`
+        this.showPlay()
+        this.focusId = rowId(this.opts.modes.length)
+        playUi('no')
       },
     )
   }
@@ -556,7 +583,7 @@ export class TitleScreen {
     const r = lay.rows[0]!
     const baseline = r.y + r.h / 2 + TYPE.title * 0.36
     label(ctx, 'Preparing', r.x + SPACE.s3, r.y + TYPE.label, INK_FAINT)
-    menuItem(ctx, this.loadingMode?.label ?? '', r.x + SPACE.s3, baseline + SPACE.s2, r.w, 'selected')
+    menuItem(ctx, this.loadingLabel, r.x + SPACE.s3, baseline + SPACE.s2, r.w, 'selected')
     const track = rect(r.x + SPACE.s3, lay.footer.y + lay.footer.h / 2, r.w - SPACE.s3 * 2, 1)
     line(ctx, track.x, track.y, track.x + track.w, track.y, TRACK, 1)
     // The lit segment travels the track and off its end, then comes round —

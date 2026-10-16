@@ -50,8 +50,9 @@ describe('join / leave', () => {
     // A's world has B's pawn (op lane only — A joined first).
     expect(a.world.entities.get(b.pawnId), "B's pawn on A").toBeTruthy()
 
-    // A leaves: its pawn despawns on the server and on B.
-    a.disconnect()
+    // A leaves (a deliberate bye — a bare socket drop is held for resume,
+    // see resume.test.ts): its pawn despawns on the server and on B.
+    a.leave()
     advance(10)
     expect(h.world.entities.get(a.pawnId)).toBeUndefined()
     expect(b.world.entities.get(a.pawnId), "A's pawn gone on B").toBeUndefined()
@@ -65,8 +66,12 @@ describe('join / leave', () => {
     expect(m.welcomed).toBe(true)
     h.pump(0)
     expect(h.clientCount()).toBe(1)
-    // 12 s of pumps with no client messages → timeout sweep drops it.
-    for (let s = 1; s <= 12; s++) h.pump(s * 1000)
+    // Silence past the 15 s timeout only starts the resume grace (v12): the
+    // seat and pawn are held for 40 s more, THEN the sweep drops them.
+    for (let s = 1; s <= 20; s++) h.pump(s * 1000)
+    expect(h.clientCount(), 'held for a resume').toBe(1)
+    expect(h.world.entities.get(m.pawnId), 'pawn held').toBeDefined()
+    for (let s = 21; s <= 62; s++) h.pump(s * 1000)
     expect(h.clientCount()).toBe(0)
     expect(h.world.entities.get(m.pawnId), 'pawn cleaned up').toBeUndefined()
     h.stop()

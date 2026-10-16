@@ -41,6 +41,10 @@ export interface EntityStateMsg {
   /** Muscle tone as six packed unit lanes (math.ts) — render-only, see
    *  ctx.setTone. Three bytes; every lane 1 means "the rig owns the pose". */
   tone: number
+  /** Index of the entity part `parts[0]` is (v12). The parts in front of it
+   *  are FIXED — they cannot move, so the receiver's own copy is the truth
+   *  and SimWorld.applyEntityState fills them from it. Omitted means 0. */
+  first?: number
   parts: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }>
 }
 
@@ -270,6 +274,7 @@ export function encodeStatePacketFor(
   for (const e of entities) {
     w.u32(e.entityId)
     writeScalars(w, e)
+    w.u16(e.first ?? 0)
     w.u16(e.parts.length)
     if (e.parts.length === 1) {
       const quant = exactIds?.has(e.entityId) !== true && quantizable(e.parts[0])
@@ -297,6 +302,7 @@ export function decodeStatePacket(bytes: Uint8Array): StatePacket | null {
   for (let i = 0; i < count; i++) {
     const entityId = r.u32()
     const scalars = readScalars(r)
+    const first = r.u16()
     const partCount = r.u16()
     const parts: EntityStateMsg['parts'] = []
     if (partCount === 1) {
@@ -304,7 +310,7 @@ export function decodeStatePacket(bytes: Uint8Array): StatePacket | null {
     } else {
       for (let p = 0; p < partCount; p++) parts.push(readPart(r))
     }
-    entities.push({ entityId, ...scalars, parts })
+    entities.push(first > 0 ? { entityId, ...scalars, first, parts } : { entityId, ...scalars, parts })
   }
   return { sender, tick, entities }
 }

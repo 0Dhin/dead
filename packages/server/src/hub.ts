@@ -5,6 +5,7 @@ import {
   colorForClient,
   driveSeatOf,
   gearOps,
+  neutralInput,
   qIdent,
   ragdollOps,
   seatEnterOps,
@@ -70,7 +71,23 @@ import { contentStamp } from './stamp'
  * lane solo uses.
  */
 
-const CLIENT_TIMEOUT_MS = 8000
+/**
+ * ms of silence before a client counts as GONE from its socket. 15 s, not
+ * the old 8: a phone compiling shaders on join, or a tab the OS throttled,
+ * goes quiet for longer than 8 s while being perfectly alive — and every one
+ * of those used to end the session. Going quiet now only starts the grace
+ * window below; nobody is despawned for it.
+ */
+const CLIENT_TIMEOUT_MS = 15_000
+/**
+ * ms a client whose socket died keeps its seat, its pawn and its client id,
+ * waiting for a `hello` carrying its resume token (v12). The pawn stands on
+ * neutral input meanwhile. 40 s covers a screen lock, an app switch and a
+ * Wi-Fi→cellular handover; past it the client is dropped exactly as before.
+ * Kept under a Durable Object's idle eviction (~70 s), so a match whose only
+ * player blinked is still in memory when they come back.
+ */
+const RESUME_GRACE_MS = 40_000
 /** Catch-up bound per pump: past this the hub is hopeless behind (a paused
  *  laptop, a hibernated DO) — jump the clock instead of grinding. */
 const MAX_CATCHUP_TICKS = 120
@@ -231,6 +248,21 @@ interface Client {
    *  the op-margin loop's input; stale reports (a quiet lane) don't decay. */
   opSlack: number
   opSlackAtMs: number
+  /** The rejoin secret this client's welcome carried (v12). */
+  token: string
+  /** When the socket was lost, or null while connected — the grace clock. */
+  awaySinceMs: number | null
+  /** The connection currently bound to this client. A resume rebinds it, so
+   *  the OLD socket's late close event must not drop the resumed client. */
+  link: object
+}
+
+/** A rejoin secret. Web Crypto exists in node and workerd alike (N6). */
+const mintToken = (): string => {
+  const b = crypto.getRandomValues(new Uint8Array(16))
+  let s = ''
+  for (const x of b) s += x.toString(16).padStart(2, '0')
+  return s
 }
 
 export async function createHub(config: HubConfig): Promise<Hub> {
@@ -699,6 +731,7 @@ export async function createHub(config: HubConfig): Promise<Hub> {
     sendRaw: (data: string | Uint8Array) => void,
     close: () => void,
     msg: Extract<ClientMsg, { t: 'hello' }>,
+    link: object,
   ): Client | null {
     const refuse = (message: string): null => {
       sendRaw(encodeMsg({ t: 'error', message }))
@@ -726,6 +759,14 @@ export async function createHub(config: HubConfig): Promise<Hub> {
     // a socket that has connected but not said hello yet is not a player, and
     // treating it as one would let a scan of half-open connections lock a
     // match its friends are trying to join.
+    //
+    // A RESUME comes first, because it is not a new seat: the client is
+    // already counted, and refusing it as "full" would be refusing someone
+    // their own body. An unknown token (the grace ran out, the match was
+    // rebuilt) falls through to an ordinary join — the client sees a new
+    // pawn id and knows it was not resumed.
+    const back = msg.resume ? [...clients.values()].find((c) => c.token === msg.resume) : undefined
+    if (back) return resumeClient(back, sendRaw, close, link)
     if (config.maxClients !== undefined && clients.size >= config.maxClients)
       return refuse(`match full (${clients.size}/${config.maxClients})`)
 
@@ -754,6 +795,9 @@ export async function createHub(config: HubConfig): Promise<Hub> {
       leadMin: null,
       opSlack: Infinity,
       opSlackAtMs: 0,
+      token: mintToken(),
+      awaySinceMs: null,
+      link,
     }
 
     broadcast({ t: 'join', client: id, color })
@@ -782,9 +826,82 @@ export async function createHub(config: HubConfig): Promise<Hub> {
       state,
       ops,
       peers: [...clients.values()].map((c) => ({ client: c.id, color: c.color })),
+      resume: client.token,
     })
     log(`client ${id} joined (tick ${joinTick}, ${clients.size} online)`)
     return client
+  }
+
+  /**
+   * The socket is gone but the player may not be (v12). Keep the client, its
+   * pawn and everything it holds; stand the pawn on neutral input so it does
+   * not run on with the last stick it was given; close whatever is left of
+   * the socket; start the grace clock the sweep reads.
+   */
+  function goAway(c: Client, reason: string): void {
+    if (!clients.has(c.id) || c.awaySinceMs !== null) return
+    c.awaySinceMs = now
+    const close = c.close
+    c.send = () => {}
+    c.close = () => {}
+    c.link = {}
+    c.inputQueue.clear()
+    world.setInput(c.id, neutralInput())
+    try {
+      close()
+    } catch {
+      /* already closed */
+    }
+    log(`client ${c.id} away (${reason}) — holding its seat ${RESUME_GRACE_MS / 1000}s`)
+  }
+
+  /**
+   * Rebind a client to a new socket — the same id, pawn and colour, a fresh
+   * full welcome (state + pending ops), and per-connection bookkeeping reset
+   * as for a joiner. Works whether or not the hub noticed the old socket die:
+   * a half-open one is closed here, and its late close event no longer
+   * matches `link`, so it cannot drop the client it used to carry.
+   */
+  function resumeClient(
+    c: Client,
+    sendRaw: (data: string | Uint8Array) => void,
+    close: () => void,
+    link: object,
+  ): Client {
+    const oldClose = c.close
+    c.link = link
+    c.send = sendRaw
+    c.close = close
+    try {
+      oldClose()
+    } catch {
+      /* already closed */
+    }
+    c.awaySinceMs = null
+    c.lastSeenMs = now
+    c.inputTick = -1
+    c.inputQueue.clear()
+    // Everything re-enters interest, so every nearby entity gets its full
+    // corrective again — the replica is rebuilt from the welcome anyway.
+    c.interest.clear()
+    c.stale.clear()
+    c.leadMin = null
+    c.opSlack = Infinity
+    c.opSlackAtMs = 0
+    send(c, {
+      t: 'welcome',
+      clientId: c.id,
+      color: c.color,
+      joinTick: c.joinTick,
+      pawnId: c.pawnId,
+      clockTick,
+      state: world.exportState(),
+      ops: driver.exportPendingOps(),
+      peers: [...clients.values()].map((p) => ({ client: p.id, color: p.color })),
+      resume: c.token,
+    })
+    log(`client ${c.id} resumed (${clients.size} online)`)
+    return c
   }
 
   function dropClient(c: Client, reason: string): void {
@@ -1177,7 +1294,9 @@ export async function createHub(config: HubConfig): Promise<Hub> {
     if (nowMs - lastTimeoutSweep > 2000) {
       lastTimeoutSweep = nowMs
       for (const c of [...clients.values()]) {
-        if (nowMs - c.lastSeenMs > CLIENT_TIMEOUT_MS) dropClient(c, 'timeout')
+        if (c.awaySinceMs !== null) {
+          if (nowMs - c.awaySinceMs > RESUME_GRACE_MS) dropClient(c, 'did not come back')
+        } else if (nowMs - c.lastSeenMs > CLIENT_TIMEOUT_MS) goAway(c, 'timeout')
       }
     }
     // Op-margin tracking (ADR 0038): every fresh report implies the margin
@@ -1216,8 +1335,13 @@ export async function createHub(config: HubConfig): Promise<Hub> {
 
   function connection(sendRaw: (data: string | Uint8Array) => void, close: () => void): HubConnection {
     let me: Client | null = null
+    // This connection's identity — the thing a resumed client is bound to.
+    const link = {}
     return {
       message(data: string | Uint8Array | ArrayBuffer): void {
+        // A socket that lost its client to a newer one (the player resumed
+        // elsewhere) is dead weight: say nothing on its behalf.
+        if (me && me.link !== link) return
         if (me) me.lastSeenMs = now
         if (typeof data !== 'string') {
           // v4 clients send no binary; tolerate and ignore (an old client's
@@ -1233,13 +1357,16 @@ export async function createHub(config: HubConfig): Promise<Hub> {
           return
         }
         if (!me) {
-          if (msg.t === 'hello') me = handleHello(sendRaw, close, msg)
+          if (msg.t === 'hello') me = handleHello(sendRaw, close, msg, link)
           return
         }
         handleMsg(me, msg)
       },
       closed(): void {
-        if (me) dropClient(me, 'disconnected')
+        // Not a drop any more (v12): the player keeps their seat for the
+        // grace window. A deliberate leave says `bye` first, which drops at
+        // once. Only the connection that currently owns the client counts.
+        if (me && me.link === link) goAway(me, 'disconnected')
       },
     }
   }

@@ -354,7 +354,10 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // to ONE interface: solo runs the sim in this tab, a match runs it in the
   // hub, and no gameplay code below can tell the difference. Keeping solo on
   // this path is what makes `net: 'match'` a swap rather than a port.
-  const auth: Authority = online
+  // `let`, and the two ids below with it: a running solo game can be moved
+  // INTO a match (`joinMatch`, below) without a reload. Every reader goes
+  // through these bindings, so the swap is three assignments.
+  let auth: Authority = online
     ? new RemoteAuthority(online)
     : await LocalAuthority.create({
         registry,
@@ -372,9 +375,9 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         worldHash: opts.worldHash,
       })
   world = auth.world
-  const clientId = auth.clientId
+  let clientId = auth.clientId
   // null in pawnless (spectator) games: nothing spawns for the local client.
-  const playerId = auth.playerId
+  let playerId = auth.playerId
 
   const juice = new CameraJuice()
   // Crosshair probe + highlight (reactive crosshair, hover tint, brackets).
@@ -627,16 +630,24 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     }
     el.textContent = text
   }
-  if (auth.session) {
-    auth.session.onServerNotice = showNotice
-    auth.session.onClosed = () => {
-      // Rejoin by reload: the boot path retries the hub 3× over ~6 s, so a
-      // hub restart heals itself; a hub that stays down lands in offline
-      // mode WITH the banner below — never silently.
+  const hideBanner = (): void => document.getElementById('schizo-net-banner')?.remove()
+  const wireSession = (s: OnlineGame): void => {
+    s.onServerNotice = showNotice
+    // A dropped socket is a HICCUP (protocol v12): the session rejoins as the
+    // same client and pawn while the world keeps stepping underneath, and the
+    // banner is the only sign. No reload — a reload costs a phone its
+    // fullscreen and its landscape lock, and costs the player their body.
+    s.onReconnecting = (on) => (on ? showBanner('RECONNECTING…') : hideBanner())
+    s.onClosed = () => {
+      // The last resort, for when resuming is impossible: the hub took us
+      // back as somebody new (the match ended) or never answered inside the
+      // grace window. A fresh boot is then the only honest world — never a
+      // silently-offline tab still taking input.
       showBanner('CONNECTION LOST — rejoining…')
       setTimeout(() => location.reload(), 1500)
     }
   }
+  if (auth.session) wireSession(auth.session)
 
   document.addEventListener('keydown', (e) => {
     if (!input.locked) return
@@ -895,10 +906,48 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   }
 
   const appHandle: SchizoApp = {
-    world,
-    playerId,
-    clientId,
+    // Getters: `joinMatch` swaps all three, and a site that read a copy at
+    // boot would go on asking about the solo world.
+    get world() {
+      return world
+    },
+    get playerId() {
+      return playerId
+    },
+    get clientId() {
+      return clientId
+    },
     input,
+    joinMatch: async (url, onRefused) => {
+      if (auth.session) return
+      const { connectOnline } = await import('./net/session')
+      let refused: string | null = null
+      let s: OnlineGame | null = null
+      // A few tries over ~5 s: a cold match is a Durable Object boot plus a
+      // ~190 kB welcome, and a phone's first socket on cellular can miss. A
+      // refusal (full, or a different build) is final and is not retried.
+      for (let attempt = 0; attempt < 4 && s === null && refused === null; attempt++) {
+        if (attempt > 0) await new Promise((r) => setTimeout(r, 1500))
+        s = await connectOnline(url, registry, { lagMs: 0, jitterMs: 0, lossPct: 0 }, wirePools, pawnOpts?.spawnParams, opts.worldHash, {
+          onRefused: (reason) => {
+            refused = reason
+            onRefused?.(reason)
+          },
+          // INTO the running world: the welcome's snapshot replaces the solo
+          // one in place. Nothing is touched unless the welcome arrives.
+          world,
+        })
+      }
+      if (s === null) throw new Error(refused ?? 'match server unreachable')
+      // The welcome has already been imported over `world` (same object);
+      // from the next frame the hub owns it.
+      online = s
+      auth = new RemoteAuthority(s)
+      world = auth.world
+      clientId = auth.clientId
+      playerId = auth.playerId
+      wireSession(s)
+    },
     scene: view.scene,
     // Late seeding (ADR 0119): the title screen's Play. Local only — see the
     // interface for why a match refuses rather than pretends.

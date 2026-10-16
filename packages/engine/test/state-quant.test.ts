@@ -52,16 +52,17 @@ describe('the quantized single part (protocol v8)', () => {
     // Quaternion error as a dot product (sign-insensitive): ≥ cos(0.25°).
     const dot = Math.abs(p.rot[0] * q[0] + p.rot[1] * q[1] + p.rot[2] * q[2] + p.rot[3] * q[3])
     expect(dot).toBeGreaterThan(Math.cos((0.25 * Math.PI) / 180))
-    // …and it really is the compact form: 15 entity header (the part count
+    // …and it really is the compact form: 17 entity header (the part count
     // is a full u16 — see state.ts on why nothing rides in its bits; the
-    // anim flags are a u16 since protocol 11) + 1 encoding byte + 6 pos +
+    // anim flags are a u16 since protocol 11; `first`, the u16 index the
+    // list starts at, since 12) + 1 encoding byte + 6 pos +
     // 4 rot + 1 vel-flags + 3 linvel + 3 angvel, packet header 9.
-    expect(bytes.length).toBe(9 + 15 + 1 + 17)
+    expect(bytes.length).toBe(9 + 17+ 1 + 17)
   })
 
   it('a still part drops its velocity lanes entirely', () => {
     const { bytes } = roundTrip([msg(7, [part([1, 2, 3], [0, 0, 0, 1])])])
-    expect(bytes.length).toBe(9 + 15 + 1 + 11) // no linvel, no angvel bytes
+    expect(bytes.length).toBe(9 + 17+ 1 + 11) // no linvel, no angvel bytes
   })
 
   it('multi-part lists ride exact f32 — the v7 invariant', () => {
@@ -70,7 +71,7 @@ describe('the quantized single part (protocol v8)', () => {
       part([4, 5.0000002, 6], [0, 0.7071067811865476, 0, 0.7071067811865476]),
     ]
     const { bytes, pkt } = roundTrip([msg(7, parts)])
-    expect(bytes.length).toBe(9 + 15 + 2 * 52)
+    expect(bytes.length).toBe(9 + 17+ 2 * 52)
     // f32 round-trip: exact to f32 precision, no quantization grid.
     expect(pkt.entities[0].parts[0].pos[0]).toBeCloseTo(1.0000001, 6)
     expect(pkt.entities[0].parts[0].linvel[0]).toBeCloseTo(0.123456, 6)
@@ -78,14 +79,14 @@ describe('the quantized single part (protocol v8)', () => {
 
   it('outside the ±320 m domain, a lone part falls back to exact', () => {
     const { bytes, pkt } = roundTrip([msg(7, [part([500, 2, 3], [0, 0, 0, 1])])])
-    expect(bytes.length).toBe(9 + 15 + 1 + 52)
+    expect(bytes.length).toBe(9 + 17+ 1 + 52)
     expect(pkt.entities[0].parts[0].pos[0]).toBe(500)
   })
 
   it('exactIds opts an entity out — the own-pawn rule', () => {
     const src = [msg(7, [part([1, 2, 3], [0, 0, 0, 1])])]
     const { bytes } = roundTrip(src, new Set([7]))
-    expect(bytes.length).toBe(9 + 15 + 1 + 52)
+    expect(bytes.length).toBe(9 + 17+ 1 + 52)
   })
 
   it('a BIG entity round-trips — the bug that killed the whole lane', () => {
@@ -104,7 +105,7 @@ describe('the quantized single part (protocol v8)', () => {
       const { bytes, pkt } = roundTrip([msg(11, parts)])
       expect(pkt.entities.length, `${n} parts: one entity`).toBe(1)
       expect(pkt.entities[0].parts.length, `${n} parts: all of them`).toBe(n)
-      expect(bytes.length, `${n} parts: exact encoding`).toBe(9 + 15 + n * 52)
+      expect(bytes.length, `${n} parts: exact encoding`).toBe(9 + 17+ n * 52)
       expect(pkt.entities[0].parts[n - 1].pos[0]).toBeCloseTo((n - 1) * 0.01, 5)
     }
   })
@@ -117,5 +118,13 @@ describe('the quantized single part (protocol v8)', () => {
     const { pkt } = roundTrip([big, small])
     expect(pkt.entities.map((e) => e.entityId)).toEqual([11, 12])
     expect(pkt.entities[1].parts[0].pos[0]).toBeCloseTo(9.5, 2)
+  })
+
+  it('`first` rides the wire, and an absent one costs nothing but its two bytes (v12)', () => {
+    const tail = msg(13, [part([1, 2, 3], [0, 0, 0, 1]), part([4, 5, 6], [0, 0, 0, 1])])
+    const { pkt } = roundTrip([{ ...tail, first: 133 }, msg(14, [part([0, 0, 0], [0, 0, 0, 1])])])
+    expect(pkt.entities[0].first).toBe(133)
+    expect(pkt.entities[0].parts.length).toBe(2)
+    expect(pkt.entities[1].first, 'zero decodes as absent').toBeUndefined()
   })
 })

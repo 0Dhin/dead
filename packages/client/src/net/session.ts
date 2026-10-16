@@ -9,6 +9,14 @@ import { RunAhead } from './runahead'
  *  `@schizo/engine/net` would drag the entire wire into solo bundles. */
 export { DEFAULT_PORT } from '@schizo/engine/net'
 
+/** ms of hub silence, in a VISIBLE tab, that means the socket is dead. The
+ *  hub sends a clock every 0.5 s and a pong every 1 s, so 5 s is ten missed
+ *  messages — never a slow link, always a broken one. */
+const STALL_MS = 5000
+/** ms the session keeps trying to resume before giving up — just under the
+ *  hub's 40 s RESUME_GRACE_MS, past which the seat is gone anyway. */
+const RESUME_WINDOW_MS = 38_000
+
 /**
  * Online session (v4 authoritative model): the server owns the world; this
  * client sends one input frame per tick, predicts locally (its own sim, same
@@ -67,6 +75,11 @@ export interface OnlineGame {
    *  silently-offline tab is a parallel universe that still takes input: the
    *  most confusing failure shape there is, now twice over. */
   onClosed: (() => void) | null
+  /** The socket dropped and the session is rejoining AS ITSELF (resume
+   *  token, v12) — true when that starts, false when it lands. `onClosed`
+   *  only fires if it cannot: the grace ran out, or the hub came back as a
+   *  different match. The app shows a banner; nothing reloads. */
+  onReconnecting: ((on: boolean) => void) | null
   /** Step the sim to the clock edge, sampling input per tick. Call per frame. */
   update(sampleInput: () => InputFrame): void
   renderAlpha(): number
@@ -117,9 +130,21 @@ export async function connectOnline(
      * like the same problem.
      */
     onRefused?: (reason: string) => void
+    /**
+     * Join INTO this world instead of making one: the running solo world is
+     * re-pointed at the hub and the welcome's snapshot imported over it
+     * (SimWorld.importState announces every removal, so the render pools stay
+     * coherent). It is how a title screen enters a match without a reload —
+     * and a reload is what costs a phone its fullscreen and landscape lock.
+     * Untouched unless the welcome arrives.
+     */
+    world?: SimWorld
   } = {},
 ): Promise<OnlineGame | null> {
-  const timeoutMs = opts.timeoutMs ?? 2500
+  // 10 s, not 2.5: a phone on cellular opening a cold match (a Durable Object
+  // boot, then a ~190 kB welcome) routinely took longer than 2.5 s, and every
+  // miss read as "server unreachable" and started over from nothing.
+  const timeoutMs = opts.timeoutMs ?? 10_000
   let sendReliable: (m: ClientMsg) => void = () => {}
   // The MATCH replica leads its stream puppets (ADR 0039): remote bodies are
   // drawn a few eased ticks up their own slope, clawing back part of the
@@ -127,7 +152,7 @@ export async function connectOnline(
   // policy, not a world default — solo has no puppets and raw-world tests
   // want exact playback. Feel-gated like every lead: watch it live
   // (docs/RULES.md C2) and set 0 here to A/B it away.
-  const world = await SimWorld.create({ registry, puppetLead: PUPPET_LEAD_TICKS })
+  const world = opts.world ?? (await SimWorld.create({ registry, puppetLead: PUPPET_LEAD_TICKS }))
 
   return new Promise((resolve) => {
     let ws: WebSocket
@@ -190,8 +215,13 @@ export async function connectOnline(
         onLocalRagdoll: (opts) => sendReliable({ t: 'reqRagdoll', ...opts }),
         onLocalHitRequest: (req) => sendReliable({ t: 'reqHit', ...req }),
         onLocalDetach: (id, joint) => sendReliable({ t: 'reqDetach', id, joint }),
+        // An adopted solo world arrives with LocalAuthority's settings: a held
+        // script's spawns went through ITS sequencer, and it had no puppet
+        // lead. A replica routes neither locally.
+        ...(opts.world ? { puppetLead: PUPPET_LEAD_TICKS, onHeldScriptSpawn: undefined, onHeldScriptDespawn: undefined } : {}),
       })
-      onWorldReady(world)
+      // An adopted world is already wired to the render pools.
+      if (!opts.world) onWorldReady(world)
       world.importState(msg.state)
       const driver = new NetDriver(world)
       driver.clockTick = msg.clockTick
@@ -401,7 +431,7 @@ export async function connectOnline(
               // holder check) — the vehicle reconcile is their healing lane.
               predictor.reconcileHeld(world, e.entityId, e, pkt.tick)
             } else {
-              world.applyEntityState(e.entityId, pkt.sender, e.parts, e.flags, e.aimPitch, e.state, e.action, e.actionSeq, e.tone)
+              world.applyEntityState(e.entityId, pkt.sender, e.parts, e.flags, e.aimPitch, e.state, e.action, e.actionSeq, e.tone, e.first)
             }
           }
         }
@@ -422,6 +452,7 @@ export async function connectOnline(
         reqDefineDef: (root) => sendReliable({ t: 'reqDefineDef', root }),
         onServerNotice: null,
         onClosed: null,
+        onReconnecting: null,
         resync: () => requestResync(),
         resyncing: () => resyncPending,
         resyncCount: () => resyncsDone,
@@ -449,6 +480,21 @@ export async function connectOnline(
         rttMs: () => rtt,
         runAheadTicks: () => runAhead.ra,
         opMarginTicks: () => opMargin,
+      }
+
+      /** After a whole-world import (a resync, or a resume's welcome): stale
+       *  scheduled ops and buffered packets predate the snapshot — the hub's
+       *  pending list replaces the former — and the clock jumps to the hub's. */
+      const resetAfterImport = (ops: Parameters<NetDriver['reset']>[0], clockTick: number): void => {
+        driver.reset(ops)
+        driver.clockTick = clockTick
+        clock.reset(clockTick)
+        lastNow = performance.now()
+        jitter = pinLogged(new JitterBuffer())
+        jitter.taint(world.tick + 240) // the rejoin backlog is not signal either
+        predictor = new Predictor()
+        burstTainted = true // the rejoin fast-forward is not a network signal
+        resyncPending = false
       }
 
       const handleData = (data: string | ArrayBuffer): void => {
@@ -509,15 +555,7 @@ export async function connectOnline(
               requestResync()
               break
             }
-            driver.reset(m.ops)
-            driver.clockTick = m.clockTick
-            clock.reset(m.clockTick)
-            lastNow = performance.now()
-            jitter = pinLogged(new JitterBuffer())
-            jitter.taint(world.tick + 240) // the rejoin backlog is not signal either
-            predictor = new Predictor()
-            burstTainted = true // the rejoin fast-forward is not a network signal
-            resyncPending = false
+            resetAfterImport(m.ops, m.clockTick)
             resyncsDone++
             console.warn(`resynced with server at tick ${world.tick}`)
             game.onServerNotice?.('resynced with server')
@@ -559,35 +597,192 @@ export async function connectOnline(
 
       for (const data of early) dispatch(data)
       early.length = 0
-      ws.onmessage = (ev2) => dispatch(ev2.data as string | ArrayBuffer)
-      // 1 s, not the old 2: the ping is the v9 feedback cadence (RTT sample,
-      // lead report, op-slack report), and both adaptation loops converge in
-      // a couple of cycles — still a rounding error of bandwidth.
-      const ping = setInterval(() => {
-        if (burstTainted) {
-          burstTainted = false
-          leadSkips++
-        }
-        sendReliable({
-          t: 'ping',
-          sent: performance.now(),
-          ...(Number.isFinite(opSlackMin) ? { opSlack: opSlackMin } : {}),
-        })
-        opSlackMin = Infinity
-      }, 1000)
-      ws.onclose = () => {
-        // Stop the heartbeat, keep the world stepping locally so the scene
-        // doesn't freeze mid-frame, and tell the APP loudly (onClosed) — the
-        // old notice-only policy left a disconnected tab playing on as a
-        // fully-interactive offline world, which two players read as "we see
-        // different things happening" (they did: two separate universes).
-        clearInterval(ping)
-        console.warn('server connection closed')
+      // --- Liveness + RESUME (protocol v12). The hub talks constantly — a
+      // clock every half second, a pong every second, snapshots at 20 Hz —
+      // so silence while visible means the socket is dead even if the browser
+      // has not said so: a phone hopping Wi-Fi→cellular leaves a half-open
+      // TCP connection that can take a minute to report `close`. Either way
+      // the session rejoins AS ITSELF with the welcome's token: same client,
+      // same pawn, the world re-imported exactly as a resync does. No reload,
+      // so a phone keeps its fullscreen and its landscape lock. `onClosed`
+      // (the app's last resort) fires only when that is impossible.
+      let lastRecvMs = performance.now()
+      let token = msg.resume ?? null
+      let ping: ReturnType<typeof setInterval> | null = null
+      let reconnecting = false
+      let gaveUp = false
+      let lostAtMs = 0
+      const giveUp = (why: string): void => {
+        if (gaveUp) return
+        gaveUp = true
+        reconnecting = false
+        console.warn(`server connection lost for good — ${why}`)
         game.onServerNotice?.('connection lost')
+        game.onReconnecting?.(false)
         game.onClosed?.()
       }
+      const live = (sock: WebSocket): void => {
+        sock.onmessage = (ev2) => {
+          lastRecvMs = performance.now()
+          dispatch(ev2.data as string | ArrayBuffer)
+        }
+        sock.onclose = () => lost('socket closed')
+        sock.onerror = null
+        // 1 s, not the old 2: the ping is the v9 feedback cadence (RTT sample,
+        // lead report, op-slack report), and both adaptation loops converge in
+        // a couple of cycles — still a rounding error of bandwidth.
+        if (ping !== null) clearInterval(ping)
+        ping = setInterval(() => {
+          const visible = typeof document === 'undefined' || !document.hidden
+          if (visible && performance.now() - lastRecvMs > STALL_MS) {
+            lost(`no word from the hub for ${STALL_MS / 1000}s`)
+            return
+          }
+          if (burstTainted) {
+            burstTainted = false
+            leadSkips++
+          }
+          sendReliable({
+            t: 'ping',
+            sent: performance.now(),
+            ...(Number.isFinite(opSlackMin) ? { opSlack: opSlackMin } : {}),
+          })
+          opSlackMin = Infinity
+        }, 1000)
+      }
+      const lost = (why: string): void => {
+        if (ping !== null) clearInterval(ping)
+        ping = null
+        // Silence the dead socket for good: a half-open one may still cough
+        // up a late frame or a late close, and neither may touch this session.
+        const dead = ws
+        dead.onmessage = null
+        dead.onclose = null
+        dead.onerror = null
+        try {
+          dead.close()
+        } catch {
+          /* already gone */
+        }
+        if (gaveUp || reconnecting) return
+        if (token === null) return giveUp('the hub offered no resume')
+        // Keep the world stepping locally underneath so the scene never
+        // freezes; the resume's import jumps it back to hub truth.
+        reconnecting = true
+        lostAtMs = performance.now()
+        console.warn(`server connection lost (${why}) — resuming`)
+        game.onReconnecting?.(true)
+        void resumeLoop(0)
+      }
+      const resumeLoop = async (attempt: number): Promise<void> => {
+        if (gaveUp) return
+        if (performance.now() - lostAtMs > RESUME_WINDOW_MS) return giveUp('the hub did not take us back in time')
+        if (attempt > 0) await new Promise((r) => setTimeout(r, Math.min(500 * 2 ** (attempt - 1), 3000)))
+        const verdict = await resumeOnce()
+        if (verdict === 'retry') void resumeLoop(attempt + 1)
+      }
+      const resumeOnce = (): Promise<'done' | 'retry'> =>
+        new Promise((done) => {
+          let sock: WebSocket
+          try {
+            sock = new WebSocket(url)
+          } catch {
+            done('retry')
+            return
+          }
+          sock.binaryType = 'arraybuffer'
+          let settled = false
+          let refusal: string | null = null
+          const fail = (): void => {
+            if (settled) return
+            settled = true
+            try {
+              sock.close()
+            } catch {
+              /* noop */
+            }
+            // A refusal at the door (a new deploy changed the world, or the
+            // protocol) will refuse every retry the same way.
+            if (refusal !== null) {
+              giveUp(refusal)
+              done('done')
+            } else done('retry')
+          }
+          const timer = setTimeout(fail, timeoutMs)
+          sock.onerror = fail
+          sock.onclose = fail
+          sock.onopen = () => {
+            sock.send(
+              encodeMsg({
+                t: 'hello',
+                version: PROTOCOL_VERSION,
+                engine: ENGINE_VERSION,
+                params: spawnParams,
+                world: worldHash,
+                resume: token ?? undefined,
+              }),
+            )
+          }
+          sock.onmessage = (ev) => {
+            if (typeof ev.data !== 'string') return
+            const m = decodeServerMsg(ev.data)
+            if (m.t === 'error') {
+              refusal = m.message
+              return
+            }
+            if (m.t !== 'welcome') return
+            clearTimeout(timer)
+            settled = true
+            if (gaveUp) {
+              sock.close()
+              done('done')
+              return
+            }
+            if (m.clientId !== msg.clientId || m.pawnId !== msg.pawnId) {
+              // Taken in as somebody NEW — the match we left is gone (the grace
+              // ran out, or the hub restarted). Our identity cannot be carried
+              // over, so hand the seat back and let the app decide.
+              try {
+                sock.send(encodeMsg({ t: 'bye' }))
+                sock.close()
+              } catch {
+                /* noop */
+              }
+              giveUp('the match we were in has ended')
+              done('done')
+              return
+            }
+            try {
+              world.importState(m.state, { preserveLocalHeldState: true })
+            } catch (err) {
+              console.error('resume import failed — retrying:', err)
+              sock.close()
+              done('retry')
+              return
+            }
+            resetAfterImport(m.ops, m.clockTick)
+            ws = sock
+            token = m.resume ?? token
+            peers.clear()
+            for (const p of m.peers) peers.add(p.client)
+            lastRecvMs = performance.now()
+            live(sock)
+            reconnecting = false
+            console.warn(`resumed as client ${m.clientId} at tick ${world.tick}`)
+            game.onReconnecting?.(false)
+            done('done')
+          }
+        })
+      // A tab coming back from the background may hold a queue of frames the
+      // OS sat on; give them a moment to land before calling the socket dead.
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden) lastRecvMs = performance.now()
+        })
+      }
+      live(ws)
       // Best-effort goodbye: the hub frees our seats/holds NOW instead of
-      // after the 8 s timeout sweep (no ghost "2 online").
+      // holding them through the resume grace (no ghost "2 online").
       if (typeof window !== 'undefined') {
         window.addEventListener('pagehide', () => sendReliable({ t: 'bye' }))
       }

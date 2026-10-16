@@ -61,7 +61,17 @@ import type { ScheduledOp } from './driver'
 // one resolver — the double-damage fix). Wire format unchanged except the
 // pong, which grows `margin` (the hub's live op stamp margin, a diagnostic
 // the dev panel shows so a laggy-lobby report can name its cause).
-export const PROTOCOL_VERSION = 11
+// v11: flags widened to two bytes (state.ts).
+// v12 (THE PHONE ERA — a dropped socket is a hiccup, not a new game): every
+// streamed entity carries `first`, the index its part list starts at, so a
+// building whose fixed walls sit in front of a spinning fan stops shipping
+// every wall 20×/s (an empty match measured 210 kB/s per client, ~180 of it
+// the warehouse). The welcome carries a `resume` token and the hello may
+// present one: a client whose socket died rejoins AS ITSELF — same client
+// id, same pawn — inside the hub's grace window, the rejoin model every
+// shipped online game uses (Source's reconnect, Photon's rejoin, Colyseus's
+// allowReconnection), instead of reloading into a fresh body.
+export const PROTOCOL_VERSION = 12
 /** Bump on ANY engine release: sim-affecting changes (rapier pin, math,
  *  op semantics) desync mixed fleets even when the wire format is stable.
  *  Kept in lockstep with packages/engine/package.json "version". */
@@ -131,7 +141,9 @@ export type ClientMsg =
    *  client running different builds of the same world join happily, then
    *  genuinely diverge) — the door refuses a mismatch when both sides carry
    *  a hash (schizo ADR 0011). */
-  | { t: 'hello'; version: number; engine: string; params?: SpawnParams; world?: string }
+  /** `resume`: the token a previous welcome handed this client. Inside the
+   *  hub's grace window it rebinds the SAME client and pawn (v12). */
+  | { t: 'hello'; version: number; engine: string; params?: SpawnParams; world?: string; resume?: string }
   /** One quantized input frame, per tick — the ONLY channel from a player
    *  into the authoritative sim. `tick` is the sender's sim tick when it
    *  sampled the frame; the hub applies each client's freshest frame every
@@ -209,6 +221,8 @@ export type ServerMsg =
       state: WorldState
       ops: ScheduledOp[]
       peers: PeerInfo[]
+      /** Present it in a later hello to rejoin as this client (v12). */
+      resume?: string
     }
   | { t: 'op'; op: ScheduledOp }
   | { t: 'join'; client: number; color: number }

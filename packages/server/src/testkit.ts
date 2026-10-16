@@ -134,7 +134,7 @@ export class Mirror {
         for (const pkt of due) {
           for (const e of pkt.entities) {
             if (e.entityId === this.pawnId) continue // no predictor here — own pawn is local truth
-            this.world.applyEntityState(e.entityId, pkt.sender, e.parts, e.flags, e.aimPitch, e.state, e.action, e.actionSeq, e.tone)
+            this.world.applyEntityState(e.entityId, pkt.sender, e.parts, e.flags, e.aimPitch, e.state, e.action, e.actionSeq, e.tone, e.first)
           }
         }
       }
@@ -145,7 +145,15 @@ export class Mirror {
     this.sendRaw(msg)
   }
 
+  /** The SOCKET dies — since protocol v12 the hub holds the seat for its
+   *  resume grace rather than dropping at once. */
   disconnect(): void {
+    this.conn?.closed()
+  }
+
+  /** A deliberate leave: `bye`, then the socket goes — the hub drops at once. */
+  leave(): void {
+    this.sendRaw({ t: 'bye' })
     this.conn?.closed()
   }
 }

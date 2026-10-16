@@ -58,7 +58,7 @@ import { DEAD_SCHEME } from '../content/ui/kit.view'
 // The Multiplayer tab MINTS these links; this file READS them. One definition
 // of the parameter AND of how a code is normalized, and it lives in content
 // because the site may import content and never the reverse (P2).
-import { currentCode } from '../content/ui/menu/multiplayer.view'
+import { currentCode, matchLink, mintCode } from '../content/ui/menu/multiplayer.view'
 
 // Wallet-adapter login + shared Axe gold (ADR 0049). The HUD draws it; this
 // file is the only place that may construct the client (content must not
@@ -401,6 +401,24 @@ const worldBootstrap: typeof bootstrap = title ? (s) => bootstrapGround(s) : (s)
 // hero is worn and the four zombie skins are cached, and `onPlay` awaits a
 // cache. The camera's cue rides `onEnter`.
 let app: SchizoApp | null = null
+
+/**
+ * HOST A MATCH WITHOUT LEAVING THE PAGE (protocol v12). Mint a code, join the
+ * running world to it (`SchizoApp.joinMatch`), and REWRITE the address bar
+ * rather than follow it — so the Multiplayer tab's code and invite link are
+ * right, and a phone keeps the fullscreen and landscape lock a navigation
+ * would cost it. Shared by the title's Multiplayer row and the menu tab.
+ */
+const hostMatchInPlace = async (): Promise<void> => {
+  if (!app) throw new Error('still loading')
+  const code = mintCode()
+  const wss = location.protocol === 'https:' ? 'wss:' : 'ws:'
+  await app.joinMatch(`${wss}//${location.host}/match/${code}`)
+  history.replaceState(null, '', matchLink(code))
+  setHudPolicy({ wave: false })
+  console.log(`[schizo] hosting match ${code} — in place`)
+}
+
 if (title) {
   shotBook.title = true
   const skins = [...new Set(Object.values(worldViews).map((v) => v.avatar?.src).filter((u): u is string => typeof u === 'string'))]
@@ -447,8 +465,26 @@ if (title) {
     onEnter: () => {
       shotBook.title = false
     },
+    // HOST A MATCH FROM THE TITLE, IN PLACE (protocol v12). It used to mint a
+    // code and `location.assign` into it, and a navigation is the one thing a
+    // phone's fullscreen and landscape lock cannot survive — the game dropped
+    // to portrait until the next touch. Now the running world joins the hub
+    // (`SchizoApp.joinMatch`) and the address bar is REWRITTEN, not followed,
+    // so the Multiplayer tab's code and invite link are right with no reload.
+    ...(MULTIPLAYER
+      ? {
+          onMultiplayer: async () => {
+            enterDisplayNow() // first, inside the gesture — see onPlay
+            await hostMatchInPlace()
+            await warmSkins()
+            await app?.warm()
+          },
+        }
+      : {}),
   }
 }
+// The in-game Multiplayer tab's "Host a match" takes the same in-place road.
+if (MULTIPLAYER) hud.hostMatch = hostMatchInPlace
 
 // --- THE HERO'S SKIN, warmed before the app is even built.
 //

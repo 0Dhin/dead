@@ -50,7 +50,7 @@ describe('the capacity door', () => {
     await Mirror.connect(h, registry())
     expect((await Mirror.connect(h, registry())).welcomed).toBe(false)
 
-    first.disconnect()
+    first.leave()
     expect(h.clientCount()).toBe(1)
     expect((await Mirror.connect(h, registry())).welcomed).toBe(true)
     h.stop()

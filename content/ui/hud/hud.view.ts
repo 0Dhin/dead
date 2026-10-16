@@ -97,6 +97,8 @@ export interface MenuTabSources {
   settings: () => readonly Category[]
   /** False parks the Multiplayer tab entirely (site/config.ts, ADR 0053). */
   multiplayer: boolean
+  /** Host a match IN PLACE (no reload), when the site offers it. */
+  hostMatch?: (() => Promise<void>) | null
 }
 
 /**
@@ -121,7 +123,7 @@ export function menuTabs(src: MenuTabSources): TabModel[] {
   // greyed: there is no code to mint and nothing to host, and a tab whose only
   // content is an apology is worse than one tab fewer.
   if (src.multiplayer) {
-    tabs.push(multiplayerTab(() => src.facts().peers, src.maxPlayers))
+    tabs.push(multiplayerTab(() => src.facts().peers, src.maxPlayers, src.hostMatch ?? undefined))
   }
   tabs.push(
     emptyTab(
@@ -270,6 +272,12 @@ export class ColdLightHud implements Hud {
    */
   multiplayer = true
   /**
+   * Host a match without a reload (protocol v12) — the site's
+   * `SchizoApp.joinMatch` wrapper. Null = the tab falls back to the reload,
+   * which on a phone costs fullscreen and the landscape lock.
+   */
+  hostMatch: (() => Promise<void>) | null = null
+  /**
    * A one-line system notice for the opening seconds of the session, or null.
    * Set by the site before boot — today, a `?match=` link that could not be
    * honoured because multiplayer is parked (ADR 0053).
@@ -316,6 +324,7 @@ export class ColdLightHud implements Hud {
         maxPlayers: () => this.maxPlayers,
         settings: () => buildSettings(this.specs, c.input.actions),
         multiplayer: this.multiplayer,
+        hostMatch: this.hostMatch,
       }),
     )
     this.menu.setMap(c.input.actions)
