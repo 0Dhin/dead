@@ -28,6 +28,7 @@
 
 import {
   NavRepeat,
+  drawClipped,
   hash,
   line,
   panelAt,
@@ -42,7 +43,8 @@ import {
 import { isHandheld, type ActionMap, type DeviceKind } from '@schizo/client'
 import type { ModeId } from '../../modes/kit'
 import type { AccountHandle } from '../menu/account.view'
-import { INK, INK_DIM, INK_FAINT, SPACE, TRACK, TYPE } from '../tokens.view'
+import { matchLink, mintCode } from '../menu/multiplayer.view'
+import { GROUND, INK, INK_DIM, INK_FAINT, SPACE, TRACK, TYPE, font } from '../tokens.view'
 import { label, menuItem, promptStrip, rule, row as rowChrome, value, wordmark } from '../paint/chrome.view'
 import { HUD_BOW, PITCH_BOTTOM, YAW_LEFT, YAW_RIGHT } from '../layout/hud.view'
 import { playUi } from '../sfx.view'
@@ -115,7 +117,16 @@ export interface TitleHost {
   /** Take the pointer, from inside the click that pressed Play — a desktop
    *  game needs the lock for its look, and only a gesture may ask. */
   readonly lockPointer: () => void
+  /** Whether this site has matches (site/config.ts MULTIPLAYER). True adds
+   *  the zombie-free Multiplayer row to the Play list. */
+  readonly multiplayer: () => boolean
 }
+
+/** The Play list's match row: what it says, and the line under it. A match is
+ *  the hub's world, and the hub seeds it with NOBODY (site/hub-config.ts) —
+ *  friends and the map, no zombies. */
+const MULTIPLAYER_LABEL = 'Multiplayer'
+const MULTIPLAYER_BLURB = 'with friends · no zombies'
 
 type Phase = 'root' | 'play' | 'loading' | 'leaving' | 'done'
 
@@ -126,12 +137,16 @@ interface TitleRow {
   /** …or a quiet line, for a choice. */
   readonly hint?: string
   readonly selected?: boolean
+  /** Painted LIT — the one primary action on the screen, filled whether or
+   *  not the cursor is on it, so the first thing a player sees is where to
+   *  press. */
+  readonly lit?: boolean
   readonly run: () => void
 }
 
-/** The list panel's longest list: the modes plus a way back, or the three
- *  root rows — whichever is longer. Sized once. */
-const rowsNeeded = (modes: number): number => Math.max(3, modes + 1)
+/** The list panel's longest list: the modes plus Multiplayer plus a way
+ *  back, or the three root rows — whichever is longer. Sized once. */
+const rowsNeeded = (modes: number): number => Math.max(3, modes + 2)
 
 export class TitleScreen {
   private phase: Phase = 'root'
@@ -256,7 +271,7 @@ export class TitleScreen {
 
   private rootRows(): TitleRow[] {
     return [
-      { label: 'Play', value: this.modeLabel(this.opts.remembered()), run: () => this.showPlay() },
+      { label: 'Play', value: this.modeLabel(this.opts.remembered()), lit: true, run: () => this.showPlay() },
       { label: 'Settings', value: this.host.tier(), run: () => this.host.openMenu('settings') },
       { label: 'Account', value: this.accountValue(), run: () => this.host.openMenu('account') },
     ]
@@ -270,6 +285,20 @@ export class TitleScreen {
       selected: m.id === remembered,
       run: () => this.start(m),
     }))
+    if (this.host.multiplayer()) {
+      out.push({
+        label: MULTIPLAYER_LABEL,
+        hint: MULTIPLAYER_BLURB,
+        // Hosting mints a code and reloads into it — the Multiplayer tab's own
+        // "Host a match", from the title. `enterDisplayNow` is not needed: the
+        // reload loses fullscreen anyway, and the match tab re-arms it on its
+        // first touch (site/display.ts).
+        run: () => {
+          playUi('ok')
+          location.assign(matchLink(mintCode()))
+        },
+      })
+    }
     out.push({
       label: 'Back',
       run: () => {
@@ -500,9 +529,18 @@ export class TitleScreen {
       const model = this.rows[i]
       if (!model) return
       const focused = this.focusId === rowId(i)
-      const state = rowChrome(ctx, r, { focused, selected: model.selected === true })
       const baseline = r.y + r.h / 2 + TYPE.title * 0.36
       const inset = SPACE.s3
+      if (model.lit) {
+        // LIT: an ink-filled block with ground-coloured words — the inverse of
+        // every other row, so it reads as the button and not as a list entry.
+        ctx.fillStyle = INK
+        ctx.fillRect(r.x, r.y, r.w, r.h)
+        drawClipped(ctx, model.label, r.x + inset, baseline, r.w * 0.55, { font: font('title', 'strong'), fill: GROUND })
+        if (model.value) value(ctx, model.value, r.x + r.w - inset, baseline, GROUND, 'right')
+        return
+      }
+      const state = rowChrome(ctx, r, { focused, selected: model.selected === true })
       menuItem(ctx, model.label, r.x + inset, baseline, r.w * 0.55, state)
       if (model.value) value(ctx, model.value, r.x + r.w - inset, baseline, focused ? INK : INK_DIM, 'right')
       else if (model.hint) label(ctx, model.hint, r.x + r.w - inset, baseline, INK_FAINT, 'right')

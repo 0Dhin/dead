@@ -44,7 +44,7 @@ export const NET: 'solo' | 'match' = 'solo'
 // `net === 'match'` in the codebase becomes a "no overlap" compile ERROR. The
 // parked paths must keep type-checking — that is half of what makes flipping
 // this back a flip. Same reason `NET` is annotated above.
-export const MULTIPLAYER: boolean = false
+export const MULTIPLAYER: boolean = true
 
 /**
  * The world content stamp, gated at the hello door: a hub and client

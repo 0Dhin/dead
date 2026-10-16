@@ -12,6 +12,17 @@ would act on. A status file you have to date-check is not a status file. Cut
 it again the moment it starts reading like a changelog.)*
 
 ---
+**2026-10-16, branch `akuma`** — **multiplayer is UN-PARKED, and a match has
+no zombies.** `MULTIPLAYER = true` (site/config.ts); the hub seeds every match
+as sandbox at zero bodies (`site/hub-config.ts`) — the map and your friends,
+no Director, no field. The title's Play list carries a **Multiplayer** row
+("with friends · no zombies") that mints a code and reloads into the match;
+the in-game Multiplayer tab hosts/copies the link as before. On the title's
+root list **Play is painted LIT** (ink-filled, ground-coloured words) whatever
+the cursor is on — the first thing on screen is where to press. Not yet seen
+on a phone.
+
+---
 **2026-09-09, branch `dhin`** — **a biome owns its water, and the air stops
 thickening** ([ADR 0127](docs/decisions/0127-a-biome-owns-its-water-and-the-air-stops-thickening.md)),
 on top of **a governor may only read what it can shed**

@@ -40,7 +40,11 @@ export function matchHubConfig(over: {
 }): HubConfig {
   return {
     defs,
-    bootstrap,
+    // A MATCH HAS NO ZOMBIES — friends and the map. Sandbox at zero bodies is
+    // the ground and nothing on it: no Director, no field (content/modes/kit.ts
+    // HORDE_SIZES says why 0 is a real rung). Solo keeps its modes; this is the
+    // hub's world only, and the client never seeds a match itself.
+    bootstrap: (s) => bootstrap(s, { mode: 'sandbox', horde: 0 }),
     pawnDef: 'pawn',
     protectedDefs: ['ground', 'platform'],
     // Everyone arrives ON THE PLATFORM — the match half of site/main.ts's

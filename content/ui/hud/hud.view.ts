@@ -336,6 +336,7 @@ export class ColdLightHud implements Hud {
           lockPointer: () => {
             void (canvas.requestPointerLock() as unknown as Promise<void> | undefined)?.catch?.(() => {})
           },
+          multiplayer: () => this.multiplayer,
         },
         this.titleOpts,
       )
