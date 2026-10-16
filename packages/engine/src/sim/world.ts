@@ -487,7 +487,34 @@ export interface WorldState {
      *  motor-track round-trip test diverges on exactly that. Absent in
      *  pre-latch saves — first write then configures + wakes, once. */
     jointHandles: Array<{ name: string; handle: number; latch?: Record<string, number> }>
+    /** Present on a LITE state (`exportStateLite`): the entity is rebuilt by
+     *  spawning, not restored from `rapier` (which is then an empty world). */
+    lite?: LiteEntity
   }>
+}
+
+/**
+ * One entity of a LITE state (protocol v12). `root` is the spawn pose its
+ * fixed parts hang off — re-derived from part 0 — and `parts` follows the
+ * def's part order: null for a part that is exactly where spawning puts it
+ * (a fixed part, untouched by any runtime op), else its live body.
+ */
+export interface LiteEntity {
+  root: [V3, Q4]
+  parts: Array<LitePart | null>
+}
+
+export interface LitePart {
+  p: V3
+  q: Q4
+  v: V3
+  w: V3
+  /** BodyRec.fixed / .phantom / .sensor, the collider groups, asleep. */
+  fx: boolean
+  ph: boolean
+  sn: boolean
+  g: number
+  sl: boolean
 }
 
 export interface BodyRec {
@@ -4151,6 +4178,165 @@ export class SimWorld {
   }
 
   /**
+   * THE WIRE'S STATE: everything `exportState` carries EXCEPT the physics
+   * engine's memory (protocol v12). `importState` rebuilds each entity by
+   * spawning it — the path every op-replayed join has always taken — and
+   * then lays each moving part at its exact live pose and velocity.
+   *
+   * Why: the Rapier snapshot of the shipped map is ~28 MB — the terrain's
+   * 131k-triangle mesh ~18.5 MB, the 914 rock hulls ~8.7 MB — and a match
+   * paid it on every late join, resync and resume (38 MB of JSON, 1.2 s of
+   * CPU, 200+ MB of heap). On a Durable Object (128 MB) that killed the
+   * match for everyone the moment a second player joined. All of that is
+   * STATIC content the client can build itself from the same defs; a fixed
+   * part at its spawn placement costs a `null` here.
+   *
+   * The full snapshot stays the format for saves and replays, where bit-exact
+   * physics is the point. A replica re-spawned from this state differs from
+   * the hub's only in solver internals (warm starts, contact caches); the
+   * snapshot stream corrects the bodies anybody can see, as it already does.
+   */
+  exportStateLite(): WorldState {
+    if (this.emptySnapshot === null) {
+      const g = this.world.gravity
+      const blank = new this.R.World({ x: g.x, y: g.y, z: g.z })
+      this.emptySnapshot = bytesToBase64(blank.takeSnapshot())
+      blank.free()
+    }
+    const lite = (ent: EntityInst): LiteEntity => {
+      const parts = resolveFactory(ent.def.parts, ent.params)
+      const recs = [...ent.partIds.values()].map((id) => this.bodies.get(id)!)
+      // The spawn pose, from part 0: rootRot = q0·localRot⁻¹, and
+      // rootPos = p0 − rootRot·localPos. Exact enough that a fixed part
+      // re-placed from it lands within float dust of where it was.
+      const r0 = recs[0]
+      const lq = r0.localRot
+      const rootRot = qNorm(qMul(r0.currRot, [-lq[0], -lq[1], -lq[2], lq[3]]))
+      const rootPos = vSub(r0.currPos, qRotate(rootRot, r0.localPos))
+      const defs = Object.values(parts)
+      return {
+        root: [rootPos, rootRot],
+        parts: recs.map((rec, i) => {
+          const part = defs[i]
+          const pristine =
+            part !== undefined &&
+            (part.fixed ?? false) &&
+            rec.fixed &&
+            !rec.phantom &&
+            rec.sensor === ((part.sensor ?? false) || (part.liquid ?? false)) &&
+            rec.ghosted === (((part.collidesWith ?? 0xffff) & 0xffff) === 0)
+          if (pristine) return null
+          const t = rec.rb.translation()
+          const q = rec.rb.rotation()
+          const lv = rec.phantom ? { x: rec.phantomVel[0], y: rec.phantomVel[1], z: rec.phantomVel[2] } : rec.rb.linvel()
+          const av = rec.phantom ? { x: 0, y: 0, z: 0 } : rec.rb.angvel()
+          return {
+            p: [t.x, t.y, t.z],
+            q: [q.x, q.y, q.z, q.w],
+            v: [lv.x, lv.y, lv.z],
+            w: [av.x, av.y, av.z],
+            fx: rec.fixed,
+            ph: rec.phantom,
+            sn: rec.sensor,
+            g: rec.rb.numColliders() > 0 ? rec.rb.collider(0).collisionGroups() : 0xffffffff,
+            sl: rec.rb.isSleeping(),
+          }
+        }),
+      }
+    }
+    return {
+      tick: this.tick,
+      seed: this.cfg.seed ?? 1,
+      scriptNextId: this.scriptNextId,
+      pendingScriptOps: this.pendingScriptOps,
+      rapier: this.emptySnapshot,
+      worldJoints: [...this.worldJoints.entries()].map(([jointId, wj]) => ({
+        jointId,
+        a: wj.a,
+        b: wj.b,
+        handle: -1,
+        op: wj.op,
+      })),
+      defs: this.cfg.registry.runtimeDefs(),
+      entities: [...this.entities.values()].map((ent) => ({
+        id: ent.id,
+        def: ent.defName,
+        params: ent.params,
+        owner: ent.owner,
+        possessedBy: ent.possessedBy,
+        possessedSeat: ent.possessedSeat,
+        occupants: { ...ent.occupants },
+        gear: { ...ent.gear },
+        authHolder: ent.authHolder,
+        authSeq: ent.authSeq,
+        state: ent.state,
+        rngState: ent.rngState,
+        bodyHandles: [],
+        jointHandles: [],
+        lite: lite(ent),
+      })),
+    }
+  }
+
+  /** An empty Rapier world's snapshot — a lite state's `rapier`. Cached:
+   *  it only depends on gravity. */
+  private emptySnapshot: string | null = null
+
+  /**
+   * Rebuild one entity of a lite state: spawn every part at the recorded
+   * root (so a fixed part lands where spawning always puts it), lay each
+   * recorded part at its live pose, velocity and runtime flags, then make
+   * the def's joints between the placed bodies — the spawn path's order.
+   */
+  private importLiteEntity(ent: EntityInst, lite: LiteEntity, parts: Record<string, PartDef>, params: SpawnParams): void {
+    const R = this.R
+    const [rootPos, rootRot] = lite.root
+    let idx = 0
+    for (const [name, part] of Object.entries(parts)) {
+      const bodyId = bodyIdOf(ent.id, idx)
+      this.createPartBody(ent, bodyId, name, part, rootPos, rootRot, params)
+      ent.partIds.set(name, bodyId)
+      const lp = lite.parts[idx++]
+      if (!lp) continue
+      const body = this.bodies.get(bodyId)!
+      const rb = body.rb
+      if (lp.fx !== body.fixed || lp.ph) rb.setBodyType(lp.fx || lp.ph ? R.RigidBodyType.Fixed : R.RigidBodyType.Dynamic, false)
+      rb.setTranslation({ x: lp.p[0], y: lp.p[1], z: lp.p[2] }, false)
+      rb.setRotation({ x: lp.q[0], y: lp.q[1], z: lp.q[2], w: lp.q[3] }, false)
+      body.fixed = lp.fx
+      body.dynamic = !lp.fx && !lp.ph
+      body.phantom = lp.ph
+      if (lp.ph) {
+        body.phantomVel = [...lp.v]
+        this.phantomParts.add(bodyId)
+      } else if (body.dynamic) {
+        rb.setLinvel({ x: lp.v[0], y: lp.v[1], z: lp.v[2] }, false)
+        rb.setAngvel({ x: lp.w[0], y: lp.w[1], z: lp.w[2] }, false)
+      }
+      for (let i = 0, n = rb.numColliders(); i < n; i++) {
+        rb.collider(i).setSensor(lp.sn)
+        rb.collider(i).setCollisionGroups(lp.g)
+      }
+      body.sensor = lp.sn
+      body.ghosted = (lp.g & 0xffff) === 0
+      if (body.dynamic) {
+        if (lp.sl) rb.sleep()
+        else rb.wakeUp()
+        body.asleep = lp.sl
+      }
+      body.prevPos = [...lp.p]
+      body.currPos = [...lp.p]
+      body.prevRot = [...lp.q]
+      body.currRot = [...lp.q]
+    }
+    const joints = ent.def.joints ? resolveFactory(ent.def.joints, params) : {}
+    for (const [name, joint] of Object.entries(joints)) {
+      const j = this.createJoint(ent, joint)
+      if (j) ent.joints.set(name, j)
+    }
+  }
+
+  /**
    * Resync teardown: drop every current entity/body so a snapshot can build
    * clean. Bodies announce their removal FIRST — the client render pools free
    * each instance by id, and the re-import re-adds them (same id scheme, so a
@@ -4261,6 +4447,14 @@ export class SimWorld {
         ent.state = kept.state
         ent.rngState = kept.rng
       }
+      if (rec.lite) {
+        this.importLiteEntity(ent, rec.lite, parts, params)
+        ent.ctx = this.buildCtx(ent)
+        this.entities.set(rec.id, ent)
+        this.entitiesRev++
+        this.noteObstacles(ent)
+        continue
+      }
       const handleOf = new Map(rec.bodyHandles.map((b) => [b.part, b.handle]))
       let idx = 0
       for (const [name, part] of Object.entries(parts)) {
@@ -4360,6 +4554,29 @@ export class SimWorld {
       if (!claimed.has(rb.handle)) orphans.push(rb)
     })
     for (const rb of orphans) this.world.removeRigidBody(rb)
+    // A LITE state's runtime joints (a tow hitch) have no snapshot handle to
+    // re-find: re-make them from their creation data, between the bodies just
+    // laid at their live poses — so `fixed` keeps the live relative rotation,
+    // and a hinge's A-local axis goes back to the world axis the op takes.
+    if (s.entities.some((e) => e.lite)) {
+      for (const wj of s.worldJoints ?? []) {
+        if (!wj.op || this.worldJoints.has(wj.jointId)) continue
+        const a = this.entities.get(wj.a)
+        const rbA = a ? this.bodies.get(a.partIds.get(wj.op.aPart) ?? -1)?.rb : undefined
+        const qa = rbA?.rotation()
+        const axis = wj.op.axis && qa ? qRotate([qa.x, qa.y, qa.z, qa.w], wj.op.axis) : undefined
+        this.applyOp({
+          t: 'joint',
+          jointId: wj.jointId,
+          kind: wj.op.kind,
+          a: { ent: wj.a, part: wj.op.aPart },
+          b: { ent: wj.b, part: wj.op.bPart },
+          anchorA: wj.op.anchorA,
+          anchorB: wj.op.anchorB,
+          ...(axis ? { axis } : {}),
+        })
+      }
+    }
     // The seat index is derived state, so it must be rebuilt here for the
     // same reason solver iterations are re-applied: a restore path has to
     // mirror the init path, and a render can land between the restore and

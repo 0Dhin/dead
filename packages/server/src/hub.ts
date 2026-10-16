@@ -812,7 +812,11 @@ export async function createHub(config: HubConfig): Promise<Hub> {
       scheduleAndBroadcast({ t: 'possess', id: pawnId, client: id, seat: PILOT_SEAT }, spawnOp.execTick)
     }
 
-    const state = world.exportState()
+    // LITE (protocol v12): the physics snapshot of a running world is tens of
+    // megabytes of static terrain and rock colliders — it killed a Durable
+    // Object on every late join. The client re-spawns those; see
+    // SimWorld.exportStateLite. Saves (above) keep the full snapshot.
+    const state = world.exportStateLite()
     const ops = driver.exportPendingOps()
     clients.set(id, client)
 
@@ -895,7 +899,7 @@ export async function createHub(config: HubConfig): Promise<Hub> {
       joinTick: c.joinTick,
       pawnId: c.pawnId,
       clockTick,
-      state: world.exportState(),
+      state: world.exportStateLite(),
       ops: driver.exportPendingOps(),
       peers: [...clients.values()].map((p) => ({ client: p.id, color: p.color })),
       resume: c.token,
@@ -1090,7 +1094,7 @@ export async function createHub(config: HubConfig): Promise<Hub> {
         }
         c.lastResyncMs = now
         log(`client ${c.id} resync (tick ${world.tick})`)
-        send(c, { t: 'resync', clockTick, state: world.exportState(), ops: driver.exportPendingOps() })
+        send(c, { t: 'resync', clockTick, state: world.exportStateLite(), ops: driver.exportPendingOps() })
         break
       }
       case 'reqJoint': {

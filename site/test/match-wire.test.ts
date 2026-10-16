@@ -28,4 +28,16 @@ describe('an idle match world on the wire', () => {
     expect(bytes, `idle packet is ${bytes} B`).toBeLessThan(6000)
     hub.stop()
   }, 120_000)
+
+  it('a LATE join is sent kilobytes, not the physics engine (the second-player crash)', async () => {
+    // Measured on deadaxe.com AND akuma before the fix: the first player's
+    // welcome went out at hub boot (829 B — the world was still pending
+    // ops), the SECOND player's after it had run — a 28 MB Rapier snapshot,
+    // 38 MB of JSON — and the Durable Object died with every socket on it.
+    const hub = await createHub({ ...matchHubConfig({ persist: null }), log: () => {} })
+    for (let t = 1; t <= 600; t++) hub.pump((t * 1000) / 60)
+    const size = JSON.stringify(hub.world.exportStateLite()).length
+    expect(size, `late welcome state is ${size} B`).toBeLessThan(1_000_000)
+    hub.stop()
+  }, 120_000)
 })

@@ -72,3 +72,25 @@ has always used mid-match.
 
 **Leave the match** still reloads (going back to solo needs a fresh local
 world). It is the one remaining navigation.
+
+## Addendum, same day: the second player killed the match
+
+Found while verifying resume live, and present on production (deadaxe.com,
+protocol 11) too: **any second join to a running match closed every socket
+with 1006.** The first player's welcome went out at hub boot, when the world
+was still ~700 pending ops (829 B of state). Any later welcome, resync or
+resume exported the running world, and its Rapier snapshot is ~28 MB: the
+terrain's 131k-triangle mesh is ~18.5 MB and the 914 rock hulls ~8.7 MB. That
+is 38 MB of JSON, 1.2 s of CPU and 200+ MB of heap, so the Durable Object
+(128 MB) died with every player on it. This is the "multiplayer keeps
+disconnecting" report.
+
+`SimWorld.exportStateLite()` is now the hub's wire state. It carries the
+entity layer plus, per part, either `null` (a fixed part exactly where
+spawning puts it) or its live pose, velocity and runtime flags, and an EMPTY
+Rapier snapshot. `importState` rebuilds a lite entity by spawning it at the
+recorded root, laying the recorded parts, and re-making the def joints and
+runtime world joints. Measured after 10 s of play: 360 kB in 26 ms. A fresh
+replica rebuilt all 698 entities and 1,791 bodies at zero position error. A
+real late join against the node hub took 550 ms. Saves keep the full
+snapshot. `site/test/match-wire.test.ts` pins the late welcome under 1 MB.
