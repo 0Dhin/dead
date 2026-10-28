@@ -33,14 +33,15 @@ and `site/` each carry a CLAUDE.md brief.
 
 ## The five things that will bite you
 
-1. **No `Math.sin`/`atan2`/`pow`/`random`, `Date.now`, `performance.now` or `new Date`
-   in sim code.** Use `dSin`/`dCos` (`packages/engine/src/math.ts`), `ctx.tick`, `ctx.rng`;
-   the full list is `BANNED` in `packages/engine/src/det-guard.ts`, and `// det-ok: <reason>`
-   is a reason, not a bypass. The check catches it; the desync would not have. (D1–D4, D7)
+1. **No `Math.sin`/`cos`/`tan`/`atan2`/`exp`/`log`/`pow`/`random`, `Date.now`,
+   `performance.now` or `new Date` in sim code.** Use `dSin`/`dCos` (`packages/engine/src/math.ts`),
+   `ctx.tick`, `ctx.rng`; the full list is `BANNED` in `packages/engine/src/det-guard.ts`.
+   `// det-ok: <reason>` is the escape the check honors (D7): that line is skipped, so the
+   reason must be a real one. The check catches the rest; the desync would not have. (D1–D4)
 2. **Edited sim code? `npm run check` will demand a new CONTENT stamp** — paste it into
-   `site/config.ts`. It hashes the raw bytes of the sim closure plus the packages' det
-   domain (`engine/src/` sim, entity, body, math; `body/src/`), so a comment-only edit moves
-   it too. In a match, restart `dev:server` + reload tabs; the hello door refuses stale
+   `site/config.ts`. It hashes path + bytes of the sim closure (`site/manifest.sim.ts`,
+   non-view `content/**/*.ts` and their relative imports) plus `packages/engine/src/{sim,entity,body.ts,math.ts}`
+   and `packages/body/src`, so a comment change or a rename moves it too. In a match, restart `dev:server` + reload tabs; the hello door refuses stale
    builds on purpose. (N4–N5)
 3. **Sim must not import view.** No `three`, no `*.view.ts`, no assets from
    `entity.ts` or anything it reaches; from `@schizo/client` only `/def` and
@@ -77,13 +78,13 @@ un-parking a flag flip (`akuma` has it `true`). With it on, two loops: **fast** 
 `npm run dev` + `npm run dev:server`, two tabs at `localhost:5173/?net=match`; **the real
 shape** — `npm run preview`, two tabs at `/?match=TEST` on the port `wrangler dev`
 prints, the hub a Durable Object on workerd ([ADR 0029](docs/decisions/0029-a-match-is-a-durable-object.md)).
-What it cannot check: workerd advances timers regardless of I/O locally, and deployed it does not.
+What it cannot check (ADR 0029): local `wrangler dev` advances timers regardless of I/O, so it cannot reproduce a freeze; deployed Workers may freeze `Date.now()` between I/O, and a populated match usually keeps it moving.
 
 ## Test
 
 **Green means all three, and `npm run green` runs them in order:** `typecheck` (tsc
 in every workspace incl. `stage`, then `site/` incl. the studio) → `check` → `test`.
-It is exactly what the deploy pipeline runs.
+It is the deploy pipeline's gate, not the whole pipeline: only a green push to `main` or `akuma` deploys.
 
 `npm test` is six vitest suites in node, back to back: `engine`, `client`, `body`,
 `server`, `ui` (each over its own `test/**/*.test.ts`), then the site
@@ -92,10 +93,10 @@ goldens exercise it. What carries the weight:
 
 | Gate | Where |
 |---|---|
-| Determinism canary, replay, the ban list | `engine/test/determinism.test.ts`, `replay.test.ts`, `determinism-guard.test.ts` |
-| Client↔hub parity over the wire; the hello door | `server/test/parity.test.ts`, `door.test.ts` |
-| The goldens (snapshots), doll parity | `client/test/golden-pose.test.ts`, `golden-scenarios.test.ts`; `body/test/golden-parity.test.ts` |
-| Parked multiplayer stays alive | `site/test/*-online.test.ts`, `multiplayer-off.test.ts` |
+| Determinism canary, replay, the ban list | `packages/engine/test/{determinism,replay,determinism-guard}.test.ts` |
+| Client↔hub parity over the wire; the hello door | `packages/server/test/{parity,door}.test.ts` |
+| The goldens (snapshots), doll parity | `packages/client/test/{golden-pose,golden-scenarios}.test.ts`; `packages/body/test/golden-parity.test.ts` |
+| Parked multiplayer stays alive | `site/test/*-online.test.ts`, `site/test/multiplayer-off.test.ts` |
 | Every content folder registered | `site/test/registered.test.ts` |
 
 ```bash
@@ -191,7 +192,7 @@ a loop draws the anim tool anyway.
 | `packages/ui` | the in-scene UI mechanism; the look is `content/ui/` ([ADR 0017](docs/decisions/0017-the-ui-draws-itself-last.md)) | [ui.md](docs/ui.md) |
 | `packages/stage` | the offline scenario harness — the goldens digest it, the studio draws it; never imported by the game | [studio.md](docs/studio.md) |
 | `content/` | every thing, incl. `content/world/` — map, terrain recipe, look, graphics presets | [content/CLAUDE.md](content/CLAUDE.md), [RECIPES.md](docs/RECIPES.md) |
-| `site/` | the shell: `main.ts`, manifests, `config.ts`, `worker.ts` + `match-do.ts` (Cloudflare), `server.ts` (the only `node:`/`ws` file), `studio/` (dev-only) | [site/CLAUDE.md](site/CLAUDE.md) |
+| `site/` | the shell: `main.ts`, manifests, `config.ts`, `worker.ts` + `match-do.ts` (Cloudflare), `server.ts` (the node hub: `ws`, fs), `studio/` + `studio-write.ts` (dev-only vite plugin, `node:fs`/`child_process`, never ships); `packages/server` uses neither (N6) | [site/CLAUDE.md](site/CLAUDE.md) |
 
 **The sim/view split is by filename:** `entity.ts` and everything it reaches is the
 determinism domain; `view.ts`/`*.view.ts` is render, free to use `Math` and three, and
@@ -206,20 +207,20 @@ a load governor sheds CPU and a resolution governor repairs GPU overload ([ADR 0
 | Branch | State | Deploys |
 |---|---|---|
 | `main` | the default; branch from here | **deadaxe.com** (Worker `dead`) |
-| `akuma` | `main` + 7 commits, mostly multiplayer (head `ae83bc5`, 2026-10-16), `MULTIPLAYER = true`; one developer's branch, force-pushed freely, proves nothing about `main` | **akuma.deadaxe.com** (`dead-akuma`) |
+| `akuma` | `main` + 7 commits, mostly multiplayer (head `ae83bc5`, 2026-10-16), `MULTIPLAYER = true`; a clean fast-forward of `main`; its deploys prove nothing about `main` | **akuma.deadaxe.com** (`dead-akuma`) |
 | `dhin` | stale ancestor of `main` (`8c91845`, 2026-09-12; 6 behind, 0 ahead) — the owner's earlier working branch, which is why STATUS.md and some ADRs still say "branch `dhin`" | nothing |
 | `backup/*` | snapshots — **do not touch** | nothing |
 | `codex/*`, `mp-horde-improvements` | old side branches | nothing |
 
-There is **no `dev` branch** here — that is a different repo (dead-runner).
+There is no `dev` branch in this repo.
 **Agents: branch from `main`, open PRs against `main`, and never merge, force-push or
 delete a branch.** A push to `main` or `akuma` *is* a deploy, and merging into `main`
 **ships the public game**.
 
 **The pipeline:** Cloudflare Workers Builds watches `0Dhin/dead` once per Worker, runs
 `npm run green && npm run build`, then `npx wrangler deploy --env=""` (`main`) or `-e akuma`.
-Green runs **before** the build, so a red push fails and the previous version stays
-live; every other branch builds nothing ([docs/platform.md](docs/platform.md)). **Config
+Green is the gate, run **before** the build: only a green push to `main` or `akuma`
+deploys; a red one fails and the previous version stays live. Every other branch builds nothing ([docs/platform.md](docs/platform.md)). **Config
 follows the branch:** the deploy uses the `wrangler.jsonc` *on the branch it built*, so
 `env.akuma` matters on `akuma`, the top-level block on `main`, and tuning one on the
 wrong branch quietly does nothing until merged across.
@@ -236,7 +237,8 @@ is an ADR, not an edit ([RULES.md](docs/RULES.md)).
 
 - **Sim.** Rapier is the exact-pinned deterministic build, imported only by
   `engine/src/sim/physics.ts` (D6); same seed + ops + inputs ⇒ bit-identical worlds
-  (D5). The engine never names a def (`packages/engine/CLAUDE.md`). No learned motion
+  (D5) — but replica-vs-hub `world.hash()` parity is not claimed for trimmed doll parts
+  ([ADR 0032](docs/decisions/0032-the-doll-is-not-on-the-wire.md); `trimPose` defaults off). The engine never names a def (`packages/engine/CLAUDE.md`). No learned motion
   in the sim ([ADR 0004](docs/decisions/0004-no-learned-motion-in-the-sim.md)). A
   setting the sim reads is a desync — presets are render-only (`quality.test.ts`).
   World-scoped content state keys a `WeakMap` on `ctx.worldKey`, never a module global
@@ -281,9 +283,7 @@ is an ADR, not an edit ([RULES.md](docs/RULES.md)).
 | Where are we right now? | [STATUS.md](STATUS.md) — last rewritten 2026-09-12 on `dhin`; `git log` has what landed since |
 | What is left to do? | [PLAN.md](PLAN.md) — pointers only. `.hermes/plans/` is pre-work argument, never the record |
 
-Start at [docs/README.md](docs/README.md) if you're new — it's the map.
-
-**When you finish a change:**
+**When you finish a change** (new here? start at [docs/README.md](docs/README.md), the map):
 
 - [ ] `npm run green` (typecheck · check · test) — nothing else will run it on a PR
 - [ ] New invariant? It has a test. Non-obvious decision? ADR, cited from the code. (C4)
